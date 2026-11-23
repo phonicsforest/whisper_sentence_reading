@@ -1179,7 +1179,7 @@ async function applyTranscript(spokenRaw){
     if (!span || span.classList.contains('correct')) continue;
 
     const tgt = words[i].toLowerCase();
-    const variants = (wordVariants[tgt] || [tgt]);
+    const variants = [tgt, ...(wordVariants[tgt] || [])];
     const matched = variants.some(v => set.has(v.toLowerCase()));
     if (matched) {
       span.classList.add('correct');
@@ -1346,23 +1346,117 @@ function speakWord(w){
 /* ---------- Diagnostics v2 ---------- */
 const diagStyle = document.createElement('style');
 diagStyle.textContent = '#diagToggle{position:fixed;right:8px;top:8px;z-index:30;padding:8px} #diagBox{position:fixed;inset:52px 8px 130px;background:white;border:2px solid #2563eb;border-radius:8px;padding:12px;overflow:auto;z-index:29;font:14px/1.5 system-ui} #diagBox pre{white-space:pre-wrap;overflow-wrap:anywhere} #diagBox button{padding:8px;margin:4px} #recStatus{position:fixed;bottom:8px;left:8px;right:8px;text-align:center;font-size:14px;z-index:20;background:#fafafa} #diagBox audio{max-width:100%}';
+diagStyle.textContent += ' #diagBox{max-width:1000px;margin:0 auto;border-color:#cbd5e1;background:#f8fafc;padding:20px;border-radius:14px;font-size:16px} #diagBox h2{font-size:25px;margin-bottom:8px} #diagBox>p{color:#475569;margin-bottom:12px} #diagBox input{max-width:100%;padding:8px;border:1px solid #94a3b8;border-radius:6px} #diagBox button{border:1px solid #cbd5e1;background:white;border-radius:7px;cursor:pointer} .report-section{background:white;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin:14px 0;overflow-wrap:anywhere} .report-section h3{font-size:18px;margin-bottom:10px;color:#1e3a8a} .report-section p{margin:6px 0;white-space:pre-wrap} .report-section.good{background:#f0fdf4;border-color:#86efac} .report-section.bad{background:#fff1f2;border-color:#fda4af} .report-section.warn{background:#fffbeb;border-color:#fcd34d} .report-section:first-child p:first-of-type{font-size:21px;font-weight:700} .report-table-wrap{overflow-x:auto} #diagBox table{width:100%;border-collapse:collapse;text-align:left} #diagBox th,#diagBox td{padding:10px;border-bottom:1px solid #e2e8f0} #diagBox th{background:#f1f5f9} #diagBox .matched td:last-child{color:#166534} #diagBox .unmatched td:last-child{color:#9a3412} @media(max-width:600px){#diagBox{padding:12px;inset:52px 6px 130px} .report-section{padding:12px} #diagBox th,#diagBox td{padding:7px}}';
+diagStyle.textContent += ' #diagBox .student-summary{font-size:23px;font-weight:700;line-height:1.5;padding:18px;margin:12px 0;background:#eff6ff;border-radius:10px} #diagBox .student-summary.good{background:#dcfce7;color:#166534} #diagBox .student-summary.bad{background:#ffe4e6;color:#9f1239} #diagBox .student-summary.warn{background:#fef3c7;color:#92400e} #diagText{font-size:12px;color:#475569} #diagText .report-section{padding:10px;margin:8px 0} #diagText .report-section h3{font-size:14px;margin-bottom:5px} #diagText .report-section:first-child p:first-of-type{font-size:12px;font-weight:400} #diagBox .technical-data{font:11px/1.5 monospace;white-space:pre-wrap;overflow-wrap:anywhere} #diagBox .teacher-heading{font-size:14px;color:#64748b;border-top:1px solid #cbd5e1;padding-top:12px;margin:12px 0} #diagCopy{background:#2563eb!important;color:white} #diagCopyStatus{font-size:13px}';
 document.head.appendChild(diagStyle);
 const diagToggle = document.createElement('button'); diagToggle.id='diagToggle'; diagToggle.textContent='診斷 / 截圖'; document.body.appendChild(diagToggle);
 const diagBox = document.createElement('section'); diagBox.id='diagBox'; diagBox.hidden=true;
-diagBox.innerHTML='<h2>錄音診斷 v2</h2><p>可直接截圖傳俾老師；報告只留喺呢部機。錄音辨識仍會使用原有服務。</p><label>裝置型號（可自行補充） <input id="manualModel" placeholder="例如 iPhone 13 / Samsung A54"></label><p><button id="diagDownload">下載診斷文字</button><button id="diagImage">下載診斷圖片</button></p><pre id="diagText"></pre><audio id="diagPlayback" controls hidden></audio>';
+diagBox.innerHTML='<h2>錄音檢查</h2><div id="studentSummary" role="status" aria-live="polite"></div><label>裝置型號（可自行補充） <input id="manualModel" placeholder="例如 iPhone 13 / Samsung A54"></label><p><button id="diagCopy">複製診斷資料</button><span id="diagCopyStatus" role="status"></span><button id="diagDownload">下載診斷文字</button><button id="diagImage">下載診斷圖片</button></p><div id="diagText"></div><audio id="diagPlayback" aria-label="重播今次錄音" controls hidden></audio>';
 document.body.appendChild(diagBox);
 const recStatus=document.createElement('div'); recStatus.id='recStatus'; recStatus.setAttribute('role','status'); recStatus.setAttribute('aria-live','polite'); document.body.appendChild(recStatus);
 const diag={version:'2026-11-11-v2', session:Math.random().toString(36).slice(2,10), device:{ua:navigator.userAgent,platform:navigator.platform,model:'瀏覽器未提供；請手動補充',secure:window.isSecureContext,embedded:window.self!==window.top,mediaRecorder:typeof MediaRecorder,webSpeech:!!WebSR},events:[],attempt:null};
 let activeEngine='', readyTimer, finishTimer, activeStream=null, meterContext=null, meterFrame=0, playbackURL=null;
-function reportText(){return JSON.stringify({...diag,manualModel:document.getElementById('manualModel').value,online:navigator.onLine,visibility:document.visibilityState,screen:screen.width+'×'+screen.height,viewport:innerWidth+'×'+innerHeight},null,2);}
-function refreshDiag(){document.getElementById('diagText').textContent=reportText();}
+
+
+function studentDiagnosis(){
+ const a=diag.attempt,d=diag.device,error=a?.error,code=error?.code||'',message=error?.message||'';
+ if(error){
+  if(['NotAllowedError','not-allowed','service-not-allowed','SecurityError'].includes(code))return {text:'錄音授權有問題，請允許使用咪高峰。',tone:'bad'};
+  if(['NotFoundError','NotReadableError','audio-capture','mic-ended','recorder-error'].includes(code))return {text:'咪高峰或裝置有問題，請老師幫忙檢查。',tone:'bad'};
+  if(['no-speech','no-transcript','empty-audio'].includes(code))return {text:'未收到清楚嘅說話，請等「可以開始讀」再讀一次。',tone:'warn'};
+  if(['network','AbortError','recognition-timeout'].includes(code)||/HTTP|連線|上傳|網絡|伺服器/.test(message))return {text:'網絡或辨識服務有問題，請稍後再試。',tone:'bad'};
+  if(code==='ready-timeout')return {text:'錄音未準備好，請檢查咪高峰授權後再試。',tone:'warn'};
+  if(/不支援|HTTPS|localhost/.test(message))return {text:'瀏覽器或開啟方式有問題，請老師幫忙檢查。',tone:'bad'};
+  return {text:'今次錄音未成功，請複製下方資料交俾老師。',tone:'bad'};
+ }
+ if(!d.secure||d.mediaRecorder!=='function'&&!d.webSpeech)return {text:'瀏覽器或開啟方式有問題，請老師幫忙檢查。',tone:'bad'};
+ if(d.micPermission==='denied')return {text:'錄音授權有問題，請允許使用咪高峰。',tone:'bad'};
+ if(!navigator.onLine)return {text:'網絡未連線，請先連接網絡。',tone:'bad'};
+ if(uiMode==='preparing')return {text:'錄音準備中，請等「可以開始讀」先讀。',tone:'neutral'};
+ if(uiMode==='recording')return {text:'可以開始讀，讀完請按 STOP。',tone:'good'};
+ if(uiMode==='analyzing')return {text:'正在檢查錄音，請稍等。',tone:'neutral'};
+ if(a?.transcript)return {text:'今次辨識成功，暫時未發現裝置有問題。',tone:'good'};
+ return {text:'暫時未發現問題，請按 START 測試錄音。',tone:'neutral'};
+}
+function technicalReport(){return JSON.stringify({
+ version:diag.version,session:diag.session,reportTime:new Date().toISOString(),
+ studentSummary:studentDiagnosis().text,device:diag.device,
+ manualModel:document.getElementById('manualModel').value,
+ online:navigator.onLine,visibility:document.visibilityState,
+ page:location.origin+location.pathname,language:navigator.language,
+ screen:screen.width+'×'+screen.height,viewport:innerWidth+'×'+innerHeight,
+ uiMode,activeEngine,recorderState:mediaRecorder?.state||'未建立',
+ attempt:diag.attempt,events:diag.events
+},null,2);}
+
+function reportSections(){
+ const a=diag.attempt,d=diag.device,h=d.hints||{},ua=d.ua||'';
+ const browserRules=[['Edge',/Edg(?:A|iOS)?\/([\d.]+)/],['Opera',/OPR\/([\d.]+)/],['Chrome',/(?:Chrome|CriOS)\/([\d.]+)/],['Firefox',/(?:Firefox|FxiOS)\/([\d.]+)/],['Safari',/Version\/([\d.]+).*Safari/]];
+ let browser='未能識別';for(const [name,re] of browserRules){const m=ua.match(re);if(m){browser=name+' '+m[1];break;}}
+ const os=/iPad|iPhone|iPod/.test(ua)?'iPhone / iPad（iOS）':/Macintosh/.test(ua)&&navigator.maxTouchPoints>1?'iPad（以電腦模式瀏覽）':h.platform||(/Windows/.test(ua)?'Windows':/Android/.test(ua)?'Android':/Macintosh/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':d.platform||'未能識別');
+ const model=document.getElementById('manualModel').value.trim()||h.model||'瀏覽器未提供確實型號，可在上方自行填寫';
+ const mode=typeof uiMode==='string'?uiMode:'idle';
+ let headline='尚未進行錄音測試',advice='按 START，等畫面顯示「可以開始讀」先讀，讀完按 STOP。',tone='neutral';
+ if(a){
+  if(a.error){headline='今次錄音／辨識未成功';advice=a.error.message;tone='bad';}
+  else if(mode==='preparing'){headline='正在準備咪高峰';advice='請先允許使用咪高峰，等「可以開始讀」先讀。';}
+  else if(mode==='recording'){headline='已開始收音，可以讀';advice='讀完請按 STOP，先等辨識完成。';tone='good';}
+  else if(mode==='analyzing'){headline='正在上傳／辨識';advice='請稍等，暫時未有判讀結果。';}
+  else if(a.transcript){const misses=(a.wordComparison||[]).filter(r=>r.結果!=='配對').length;headline=misses?'辨識完成，有 '+misses+' 項需要核對':'辨識完成，今次文字全部配對';advice=misses?'請對照下方文字；未配對可能係漏讀、發音或系統聽錯，唔代表學生一定讀錯。':'系統已收到辨識文字。文字配對成功唔等於已驗證每個發音。';tone=misses?'warn':'good';}
+ }
+ const permission={granted:'已允許',denied:'已拒絕',prompt:'需要學生按允許'};
+ const sections=[{title:'學生錄音檢查',tone:studentDiagnosis().tone,lines:[studentDiagnosis().text]},
+ {title:'裝置與使用環境',lines:['裝置／系統：'+os,'裝置型號：'+model,'瀏覽器：'+browser,'咪高峰權限：'+(permission[d.micPermission]||'瀏覽器未提供；開始錄音後可再檢查'),'網絡：'+(navigator.onLine?'裝置顯示已連線（不保證辨識服務可連線）':'目前離線'),'安全連線：'+(d.secure?'符合收音安全要求':'不符合，請用 HTTPS 或 localhost 開啟'),'開啟方式：'+(d.embedded?'嵌入其他頁面，可能受咪高峰權限限制':'獨立網頁'),'錄音功能：'+(d.mediaRecorder==='function'?'支援':'不支援'),'瀏覽器語音辨識：'+(d.webSpeech?'支援':'不支援，會使用錄音上傳辨識'),'畫面尺寸：'+innerWidth+' × '+innerHeight]},
+ {title:'今次練習',lines:a?['課堂：Lesson '+a.lesson+' ／ 第 '+a.page+' 頁','目標句子：'+a.target,'辨識方式：'+a.engine,'按下開始：'+new Date(a.clickedAt).toLocaleString('zh-HK')]:['未開始練習']},
+ {title:'收音與連線檢查',lines:a?[
+ '咪高峰準備：'+(a.readyAt?'已確認開始收音'+(a.readyDelayMs!=null?'（等候 '+(a.readyDelayMs/1000).toFixed(1)+' 秒）':''):'尚未確認開始收音'),
+ '錄音長度：'+(a.durationMs!=null?(a.durationMs/1000).toFixed(1)+' 秒':'此辨識方式未提供，或仍未完成'),
+ '收音大小：'+(a.peakRMS!=null?(a.meterState==='suspended'?'音量偵測未啟動，無法判斷':a.peakRMS<0.01?'曾量到嘅音量偏低，請重播檢查；可能聲太細或未收到聲':'曾偵測到聲音（未能單靠音量確認係說話）'):'此辨識方式未提供音量數據'),
+ '錄音檔：'+(a.bytes!=null?Math.round(a.bytes/1024)+' KB ／ '+a.mime:'此辨識方式不儲存可重播錄音，或仍未完成'),
+ '咪高峰裝置：'+(a.mic?.label||'瀏覽器未提供'),
+ '辨識伺服器：'+(a.http!=null?'HTTP '+a.http+' ／ 等候 '+(a.serverMs/1000).toFixed(1)+' 秒':a.engine.startsWith('Web Speech')?'由瀏覽器處理，未提供伺服器資料':'尚未收到回覆'),
+ ...(a.error?['問題：'+a.error.message,'問題代號（供老師查詢）：'+a.error.code]:[])
+ ]:['未有測試資料']},
+ {title:'系統聽到嘅文字',lines:[a?.transcript||'暫時未有完整辨識結果',...(a?.interim&&!a?.transcript?['辨識中嘅暫時文字（未作判分）：'+a.interim]:[])]},
+ {title:'逐字對照',lines:[],rows:a?.wordComparison||[]},
+ {title:'判讀說明',lines:['逐字對照係按辨識文字估計位置，唔係發音評核。','原有遊戲判分會累積已配對字，亦會接受設定好嘅替代字；逐字對照只反映今次錄音，所以兩者可能不同。','冇文字、錄音失敗或連線失敗時，今次不作判分。']},
+ {title:'操作紀錄（方便老師查問題）',lines:diag.events.slice(-18).map(e=>new Date(e.time).toLocaleTimeString('zh-HK')+'　'+eventLabel(e))},
+ {title:'報告資料',lines:['報告編號：'+diag.session,'程式版本：'+diag.version,'報告產生時間：'+new Date().toLocaleString('zh-HK'),'資料只留在此頁，下載後可自行傳俾老師。錄音辨識仍使用原有服務。']}];
+ return sections;
+}
+function eventLabel(e){const labels={'page-loaded':'已開啟網頁','start-click':'按下 START，開始準備','audio-ready':'已開始收音','sound-detected':'偵測到聲音','speech-detected':'偵測到說話','recognition-ended':'瀏覽器辨識已停止','recording-stopped':'錄音已停止','transcript':'已收到辨識文字','permission':'咪高峰權限有變更','offline':'裝置離線','visibility':'頁面顯示狀態改變','mic-muted':'咪高峰暫時未能提供聲音','mic-unmuted':'咪高峰恢復提供聲音','web-start-fallback':'瀏覽器辨識未能啟動，改用錄音上傳','meter-unavailable':'未能啟動音量偵測','page-error':'網頁程式出錯','promise-error':'背景操作出錯'};return labels[e.event]||'錄音／辨識問題：'+(typeof e.detail==='string'?e.detail:e.event);}
+function readableReportText(){return 'Phonics 錄音診斷報告\n\n'+reportSections().map(s=>'【'+s.title+'】\n'+(s.rows?(s.rows.length?s.rows.map(r=>'目標：'+r.目標+'　｜　系統聽到：'+r.辨識+'　｜　'+r.結果).join('\n'):'未有逐字對照結果'):s.lines.join('\n'))).join('\n\n');}
+function reportText(){return readableReportText()+'\n\n【完整技術資料（供老師分析）】\n'+technicalReport();}
+function refreshDiag(){
+ const root=document.getElementById('diagText');root.replaceChildren();
+ const summary=studentDiagnosis(),student=document.getElementById('studentSummary');student.textContent=summary.text;student.className='student-summary '+summary.tone;
+ for(const s of reportSections().slice(1)){
+  const box=document.createElement('section');box.className='report-section '+(s.tone||'');const heading=document.createElement('h3');heading.textContent=s.title;box.appendChild(heading);
+  if(s.rows&&s.rows.length){const wrap=document.createElement('div');wrap.className='report-table-wrap';const table=document.createElement('table');const head=document.createElement('thead'),tr=document.createElement('tr');for(const label of ['目標字','系統聽到','對照結果']){const th=document.createElement('th');th.textContent=label;tr.appendChild(th);}head.appendChild(tr);table.appendChild(head);const body=document.createElement('tbody');for(const r of s.rows){const row=document.createElement('tr');row.className=r.結果==='配對'?'matched':'unmatched';for(const value of [r.目標,r.辨識,r.結果]){const td=document.createElement('td');td.textContent=value;row.appendChild(td);}body.appendChild(row);}table.appendChild(body);wrap.appendChild(table);box.appendChild(wrap);}
+  else for(const line of s.rows?['未有逐字對照結果']:s.lines){const p=document.createElement('p');p.textContent=line;box.appendChild(p);}
+  root.appendChild(box);
+ }
+ const technical=document.createElement('section');technical.className='report-section';const title=document.createElement('h3');title.textContent='完整技術資料（供老師分析）';const pre=document.createElement('pre');pre.className='technical-data';pre.textContent=technicalReport();technical.append(title,pre);root.appendChild(technical);
+}
 function logDiag(event,detail=''){diag.events.push({time:new Date().toISOString(),event,detail}); if(diag.events.length>70)diag.events.shift();refreshDiag();}
 function status(text){recStatus.textContent=text;refreshDiag();}
 function failure(code,message){clearTimeout(readyTimer);clearTimeout(finishTimer); if(diag.attempt)diag.attempt.error={code,message};logDiag(code,message);showRecordingUI('idle');status(message+'（打開「診斷 / 截圖」傳俾老師）');diagBox.hidden=false;}
+document.getElementById('manualModel').addEventListener('input',refreshDiag);
 diagToggle.onclick=()=>{diagBox.hidden=!diagBox.hidden;refreshDiag();};
 function downloadDiag(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);}
+document.getElementById('diagCopy').onclick=async()=>{
+ const notice=document.getElementById('diagCopyStatus'),text=reportText();
+ try{if(!navigator.clipboard?.writeText)throw new Error('clipboard unavailable');await navigator.clipboard.writeText(text);notice.textContent='已複製，可以貼上傳俾老師。';}
+ catch(e){const area=document.createElement('textarea');area.value=text;area.setAttribute('aria-label','診斷資料，可全選複製');area.style.cssText='width:100%;height:180px;font-size:12px';diagBox.appendChild(area);area.focus();area.select();let copied=false;try{copied=document.execCommand('copy');}catch(ignore){}if(copied){area.remove();notice.textContent='已複製，可以貼上傳俾老師。';}else notice.textContent='請長按下面文字框全選複製，或下載診斷文字。';}
+};
 document.getElementById('diagDownload').onclick=()=>downloadDiag(new Blob([reportText()],{type:'text/plain;charset=utf-8'}),'phonics-'+diag.session+'.txt');
-document.getElementById('diagImage').onclick=()=>{const lines=[];for(const line of reportText().split('\n')){for(let i=0;i<Math.max(1,line.length);i+=65)lines.push(line.slice(i,i+65));} const c=document.createElement('canvas');c.width=1100;c.height=80+lines.length*25;const x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,c.width,c.height);x.fillStyle='#111';x.font='18px monospace';x.fillText('Phonics 錄音診斷 / '+diag.session,20,30);lines.forEach((l,i)=>x.fillText(l,20,65+i*25));c.toBlob(b=>{if(b)downloadDiag(b,'phonics-'+diag.session+'.png');});};
+document.getElementById('diagImage').onclick=()=>{
+ const c=document.createElement('canvas');c.width=1100;const x=c.getContext('2d');x.font='22px system-ui, sans-serif';const lines=[];
+ for(const raw of reportText().split('\n')){let line='';for(const char of raw){if(x.measureText(line+char).width>1010){lines.push(line);line='';}line+=char;}lines.push(line);}
+ const pageSize=140;for(let page=0;page<Math.ceil(lines.length/pageSize);page++){
+  const chunk=lines.slice(page*pageSize,(page+1)*pageSize);const canvas=document.createElement('canvas');canvas.width=1100;canvas.height=100+chunk.length*34;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#172554';ctx.font='22px system-ui, sans-serif';ctx.fillText('錄音診斷報告 ／ '+diag.session+' ／ 第 '+(page+1)+' 頁',40,38);chunk.forEach((line,i)=>ctx.fillText(line,40,85+i*34));canvas.toBlob(blob=>{if(blob)downloadDiag(blob,'phonics-'+diag.session+'-'+(page+1)+'.png');});
+ }
+};
 if(navigator.userAgentData?.getHighEntropyValues)navigator.userAgentData.getHighEntropyValues(['model','platform','platformVersion','fullVersionList']).then(v=>{diag.device.hints=v;if(v.model)diag.device.model=v.model;refreshDiag();}).catch(()=>{});
 if(navigator.permissions?.query)navigator.permissions.query({name:'microphone'}).then(p=>{diag.device.micPermission=p.state;p.onchange=()=>{diag.device.micPermission=p.state;logDiag('permission',p.state);};refreshDiag();}).catch(()=>{});
 window.addEventListener('offline',()=>logDiag('offline'));
@@ -1423,7 +1517,7 @@ applyTranscript=async function(raw){
  diag.attempt.transcript=raw;diag.attempt.note='辨識文字不等於真實發音；未配對可能係漏讀、讀音或辨識問題。原有判分按出現過嘅字配對，未檢查次序及重複次數。';
  if(!raw.trim()){failure('no-transcript','冇辨識到文字，未作判分；請檢查收音／重試');return;}
  const heard=raw.toLowerCase().match(/[a-z]+(?:'[a-z]+)*/g)||[];
- const target=words.map(w=>w.toLowerCase());const match=(a,b)=>(wordVariants[a]||[a]).some(v=>v.toLowerCase()===b);
+ const target=words.map(w=>w.toLowerCase());const match=(a,b)=>[a,...(wordVariants[a]||[])].some(v=>v.toLowerCase()===b);
  const dp=Array.from({length:target.length+1},()=>Array(heard.length+1).fill(0));for(let i=0;i<=target.length;i++)dp[i][0]=i;for(let j=0;j<=heard.length;j++)dp[0][j]=j;
  for(let i=1;i<=target.length;i++)for(let j=1;j<=heard.length;j++)dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(match(target[i-1],heard[j-1])?0:1));
  const rows=[];let i=target.length,j=heard.length;while(i||j){if(i&&j&&dp[i][j]===dp[i-1][j-1]+(match(target[i-1],heard[j-1])?0:1)){rows.unshift({目標:words[i-1],辨識:heard[j-1],結果:match(target[i-1],heard[j-1])?'配對':'未配對（估計對位）'});i--;j--;}else if(i&&dp[i][j]===dp[i-1][j]+1){rows.unshift({目標:words[i-1],辨識:'未辨識到',結果:'缺少'});i--;}else{rows.unshift({目標:'—',辨識:heard[j-1],結果:'額外辨識'});j--;}}
