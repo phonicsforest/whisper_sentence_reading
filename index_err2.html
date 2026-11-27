@@ -1,0 +1,1550 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Whisper Sentence Reading (Hybrid)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+:root{
+  /* 大約係上面標題 + lesson 下拉的高度 */
+  --header-h: 56px;
+  /* 下面 PREVIOUS | START | NEXT + 錄音圈 個高度 */
+  --controls-h: 120px;
+}
+
+  *{box-sizing:border-box;margin:0;padding:0}
+html, body{
+  margin:0;
+  font-family:system-ui,Arial;
+  height:100%;
+  overflow:hidden;        /* 整個畫面唔會再上下捲 */
+  background:#fafafa;
+  color:#111827;
+}
+
+/* 用 flex column，頂：選單；中：panel；底：按鈕 */
+.app{
+  height:100vh;           /* 永遠佔滿電話高度 */
+  width:100vw;
+  display:flex;
+  flex-direction:column;
+  padding:10px;
+  gap:8px;
+}
+
+.content-row{
+  flex: 1;
+  display:flex;
+  justify-content:center;
+  align-items:flex-start;
+  padding:8px 10px;
+}
+
+.panel{
+  width:900px;
+  max-width:100%;
+  background:#fff;
+  border:2px solid #aaa;
+  border-radius:10px;
+  padding:10px;
+  display:flex;
+  flex-direction:row;      /* ✅ 電腦：圖左字右 */
+  gap:10px;
+  align-items:stretch;
+
+  min-height:auto;         /* ✅ 電腦唔再頂到成塊咁長 */
+}
+
+/* 底部控制條固定喺畫面底，不會再被白色遮 */
+.controls{
+  position:fixed;
+  left:0;
+  right:0;
+  bottom:0;
+  height:var(--controls-h);
+  background:#fafafa;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-start;
+  padding:6px 0 10px;
+}
+  .topbar{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    justify-content:center;
+    gap:10px;
+  }
+  .top-title{
+    font-weight:700;
+    font-size:18px;
+  }
+  #lessonSelect{
+    min-width:180px;
+    padding:4px 8px;
+    font-size:15px;
+  }
+
+
+ 
+/* 共同設定（手機 + 電腦都用） */
+/* 電腦預設：正方形圖片 */
+.imgBox{
+  flex:0 0 auto;           /* 唔再用 40% 闊，改做固定方形 */
+  width:380px;
+  height:380px;            /* ✅ 圖片方形，決定晒黑框高度 */
+  max-height:380px;
+
+  overflow:hidden;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+  #pixCanvas{width:100%;height:100%;object-fit:cover;image-rendering:pixelated}
+  #pageImg{display:none}
+
+.textCol{
+  flex:1;
+  height:100%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-start;
+  margin-top:6px;
+}
+#sentenceWrap{
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  overflow:hidden
+}
+  #sentence{max-width:100%;text-align:center;line-height:1.18}
+  #translation{
+    width:100%;
+    height:22%;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:#333;
+    font-size:18px;
+    text-align:center;
+    margin-top: 4px !important;
+  }
+
+  .page-counter{
+    align-self:flex-end;
+    font-size:14px;
+    color:#111;
+    margin-right:4px;
+  }
+
+  /* 標點永遠黏住前一個字，不可獨立換行 */
+  .punct {
+    display:inline-block;
+    white-space:nowrap;
+    color:#777;
+    margin-left: 1px;
+  margin-right: 0;
+  }
+  .o-nest{
+    position:relative;
+    display:inline-block;
+    line-height:1;
+  }
+  .macron{
+    position:relative;
+    display:inline-block;
+    line-height:1;
+  }
+  .macron::after{
+    content:'';
+    position:absolute;
+    width:60%;
+    left:20%;
+    top:0.1em;
+    height:0.05em;
+    background:currentColor;
+    border-radius:1px;
+    pointer-events:none;
+  }
+  .word > *{ white-space:nowrap; }
+.word{
+  margin: 0 4px;     /* 原本 6px → 4px，英文之間更貼身 */
+}
+  .o-nest::after{
+    content:'o';
+    position:absolute;
+    left:0; right:0;
+    top:50%;
+    transform:translateY(-20%);
+    font-size:0.36em;
+    line-height:1;
+    opacity:.85;
+    pointer-events:none;
+  }
+  .word{
+    margin:0 6px;
+    display:inline-block;
+    color:#aaa;
+    cursor:default;
+    transition:color .2s;
+    white-space:nowrap
+  }
+  .word.correct{color:#000}
+  .word.special{color:#f88;cursor:pointer}
+  .word.special.correct{color:#b00}
+
+  .syllable-split{
+    display:inline-block;width:0;height:1.05em;border-left:1.6px dashed #8f8f8f;
+    vertical-align:top;transform:translateY(0.03em);margin:0;pointer-events:none;
+    border-image:repeating-linear-gradient(to bottom,#8f8f8f 0,#8f8f8f 2px,transparent 6px,transparent 10px) 1;
+  }
+
+  /* ===== 底部控制區 ===== */
+  .btn-row{
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:0;
+  }
+
+  .nav-btn{
+    background:none;
+    border:none;
+    font-size:16px;
+    font-weight:400;
+    color:#111;
+    padding:6px 12px;
+    cursor:pointer;
+    width:100px;
+    text-align:center;
+  }
+  .nav-btn:disabled{
+    opacity:.4;
+    cursor:not-allowed;
+  }
+
+  .btn-sep{
+    padding:0 6px;
+    color:#111;
+    user-select:none;
+  }
+
+  /* 錄音指示器 icons */
+.record-indicator{
+  height:40px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  transform:translateY(-30px);
+}
+
+.rec-icon{
+  width:22px;
+  height:22px;
+  display:none;
+}
+.rec-record{
+  position:relative;
+  border-radius:50%;
+  background:#e53935;
+}
+.rec-record::after{
+  content:'';
+  position:absolute;
+  inset:-3px;
+  border-radius:50%;
+  border:2px solid #e53935;
+  background:transparent;
+}
+.rec-spin{
+  border-radius:50%;
+  box-sizing:border-box;
+  border:4px solid #ffe08a;
+border-top-color:#ffa000;
+// background:#fff7cc;                 /* 保留你想要嘅淡黃底 */
+  animation:spin 0.7s linear infinite;
+  width:30px;
+  height:30px;
+}
+
+@keyframes spin{
+  to{transform:rotate(360deg);}
+}
+.rec-done{
+  position:relative;
+  border-radius:50%;
+  background:#43a047;
+  width:30px;
+  height:30px;
+}
+.rec-done::after{
+  content:'';
+  position:absolute;
+  left:8px;
+  top:5px;
+  width:10px;
+  height:14px;
+  border-right:3px solid #fff;
+  border-bottom:3px solid #fff;
+  transform:rotate(40deg);
+}
+  .summary{
+    width:100%;
+    height:100%;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:flex-start;
+    padding:10px;
+    text-align:center
+  }
+  .summary h2{margin:6px 0 8px;font-size:28px}
+  .summary .line{margin:4px 0;font-size:22px}
+  .skipped{color:#c00;font-weight:700}
+
+  /* ===== 手機版：panel 自己捲，下面掣長期留喺畫面 ===== */
+/* 手機版調整 */
+@media (max-width: 768px){
+
+  /* 整個 app 係直向排列：上 lesson， 中 panel， 下固定按鈕 */
+   .app{
+    padding:8px;
+    gap:8px;
+  }
+
+  /* 🔝 Lesson 清單在最上面一行（代替左邊 sidebar） */
+  .sidebar{
+    display:flex;
+    flex-direction:row;
+    align-items:center;
+    width:100%;
+    max-height:40px;
+    overflow-x:auto;
+    overflow-y:hidden;
+    padding:0 2px;
+  }
+
+  .lesson-title{
+    margin-right:8px;
+    font-size:14px;
+    white-space:nowrap;
+  }
+
+  .lesson-list{
+    display:flex;
+    flex-direction:row;
+    gap:4px;
+    overflow-x:auto;
+    white-space:nowrap;
+  }
+
+  .lesson-item{
+    display:inline-block;
+    white-space:nowrap;
+    padding:2px 6px;
+    font-size:13px;
+  }
+
+  /* 中間內容區：panel 喺畫面中間 */
+.content-row{
+    width:100%;
+    justify-content:center;
+    align-items:flex-start;  /* panel 黐近上面 */
+    margin-top:6px;
+  }
+
+.panel{
+    margin:6px auto 0;
+    width:100%;
+    max-width:100%;
+    flex-direction:column;
+    align-items:stretch;
+
+    /* 📏 電話上：黑框永遠固定高度，大約佔畫面 68% */
+    height:66vh;           /* 主高度 */
+    min-height:66vh;       /* 防止比內容拉長 */
+    max-height:66vh;       /* 防止再長 */
+
+    overflow-y:auto;       /* 字太多就喺黑框裏面捲 */
+  }
+
+ .imgBox{
+    width:100%;
+    height:auto;
+    max-height:38vh;         /* 圖片最多佔約4成高度 */
+  }
+  #sentenceWrap{
+    width:100%;
+    height:auto;
+    min-height:90px;
+  }
+.syllable-split{
+    border-image:repeating-linear-gradient(
+      to bottom,
+      #8f8f8f 0,
+      #8f8f8f 2px,   /* 2px 實線 */
+      transparent 4px,
+      transparent 6px  /* 4px 空白 → 比原本 8px 密一半 */
+    ) 1 !important;
+  }
+  #sentence{
+    max-width:100%;
+    text-align:center;
+    line-height:1.00;
+  }
+
+  /* 底部按鈕：你之前已經 fixed bottom，呢度唔改佢，只係確保闊度 */
+ .controls{
+    width:100%;
+    justify-content:center;
+    margin-top:3px;
+  }
+}
+/* =======================
+   💻 只限電腦版 Desktop
+   ======================= */
+@media (min-width: 769px) {
+
+  /* 圖左字右（如果你而家已經係咁，可以略過呢幾行） */
+  .content-row{
+    align-items:stretch;
+    padding:16px 40px;
+  }
+
+.panel {
+    max-width: 1400px;      /* 原 900px → 改 1400px 或你想要的數字 */
+    padding: 20px;
+    gap: 20px;
+    max-height: 428px;      /* 原 900px → 改 1400px 或你想要的數字 */
+
+  }
+ .imgBox {
+    flex: 0 0 42%;          /* 原 40% → 42%，圖片少少闊啲 */
+    max-height: 480px;      /* 原 420px → 480px，圖片高度增加 */
+  }
+ .textCol{
+    flex:1 1 auto;
+    height:auto;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;   /* 句子 + 中文居中 */
+    align-items:flex-start;
+  }  /* 句子部份：容許最多 3 行，大大隻字 */
+ #sentenceWrap {
+    padding-left: 10px;     /* 原本左右空間太闊，縮細 */
+    padding-right: 10px;
+    width: 100%;
+  }
+ #sentence {
+    font-size: 55px !important;   /* 電腦字體大啲 */
+    line-height: 1.1;
+  }
+ #sentenceWrap{
+    flex:1 1 auto;
+    height:auto;              /* 用到成個 textCol 嘅高度 */
+    max-height:none;
+    padding:6px 0;            /* 少少上下空隙就夠 */
+  }
+
+  /* 中文：電腦大一倍，手機仍然用之前嗰個細 size */
+#translation {
+    font-size: 28px !important;   /* 電腦中文字大啲 */
+    margin-top: 12px;
+  }
+}
+
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="top-title">Phonics Readers</div>
+    <select id="lessonSelect"></select>
+  </header>
+
+  <div class="content-row">
+    <div class="panel" id="panel">
+      <div class="imgBox">
+        <canvas id="pixCanvas"></canvas>
+        <img id="pageImg" alt="">
+      </div>
+      <div class="textCol">
+        <div id="sentenceWrap"><div id="sentence"></div></div>
+        <div id="translation"></div>
+      </div>
+      <div id="pageCounter" class="page-counter"></div>
+    </div>
+  </div>
+
+<div class="controls">
+  <div class="record-indicator">
+    <div id="iconRecord" class="rec-icon rec-record"></div>
+    <div id="iconSpin"   class="rec-icon rec-spin"></div>
+    <div id="iconDone"   class="rec-icon rec-done"></div>
+  </div>
+
+ <div class="btn-row">
+    <button id="prevBtn"  class="nav-btn">PREVIOUS</button>
+    <span   class="btn-sep">|</span>
+    <button id="startBtn" class="nav-btn">START</button>
+    <span   class="btn-sep">|</span>
+    <button id="nextBtn"  class="nav-btn">NEXT</button>
+  </div>
+</div>
+</div>
+
+<script src="data.js"></script>
+<script>
+
+function debugInfo(){
+
+    return `
+Browser:
+${navigator.userAgent}
+
+Platform:
+${navigator.platform}
+
+Secure:
+${location.protocol}
+
+MediaRecorder:
+${typeof MediaRecorder}
+
+SpeechRecognition:
+${!!window.SpeechRecognition || !!window.webkitSpeechRecognition}
+
+Mobile:
+${/Android|iPhone|iPad/i.test(navigator.userAgent)}
+`;
+}
+
+/* ---------- 安全後備 ---------- */
+window.SPECIAL_WORDS = Array.isArray(window.SPECIAL_WORDS) ? window.SPECIAL_WORDS : [];
+window.wordVariants  = window.wordVariants || {};
+if (typeof window.LESSONS === 'undefined') { alert('未載入 data.js！'); window.LESSONS = {}; }
+
+/* ---------- DOM ---------- */
+const lessonSelectEl = document.getElementById('lessonSelect');
+
+let pixCanvas = document.getElementById('pixCanvas');
+let ctx       = pixCanvas.getContext('2d',{willReadFrequently:true});
+let sentenceDiv   = document.getElementById('sentence');
+let translationEl = document.getElementById('translation');
+let sentenceWrap  = document.getElementById('sentenceWrap');
+let pageCounterEl = document.getElementById('pageCounter');
+
+
+const prevBtn  = document.getElementById('prevBtn');
+const nextBtn  = document.getElementById('nextBtn');
+const startBtn = document.getElementById('startBtn');
+
+// icons
+const iconRecord = document.getElementById('iconRecord');
+const iconSpin   = document.getElementById('iconSpin');
+const iconDone   = document.getElementById('iconDone');
+
+/* ---------- 狀態 ---------- */
+let currentLesson = 1;
+let pages = getPagesFromLessons(currentLesson);
+let pageIdx = 0;
+let words=[],spans=[],wordSpanIdx=[];
+let correctCount=0;
+let isRunning=false;
+let uiMode = 'idle';        // 'idle' | 'recording' | 'analyzing' | 'done'
+const pageStates=[];
+
+/* Whisper / MediaRecorder */
+let mediaRecorder = null;
+let audioChunks = [];
+const WHISPER_API_URL = "https://blue-band-1483.imanhui.workers.dev";
+const AUDIO_PATH = 'audio/';
+let currentAudio = null;
+
+/* Web Speech (Browser) — 手機上禁用，避免出事 */
+const WebSR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+const useWebSpeech = !!WebSR && !isMobile;
+
+let webRec = null;
+let webTranscript = "";
+
+let analyzingStart = 0;
+const ANALYZING_MIN_MS = 400;   // 最少顯示 spinner 0.4 秒
+/* ========== helpers ========== */
+function getPagesFromLessons(idx){
+  const L = LESSONS[idx];
+  if (!L) return [];
+  return Array.isArray(L) ? L : (Array.isArray(L.pages) ? L.pages : []);
+}
+
+function resetLessonState(newPages){
+  pageStates.length = 0;
+  for (let i=0;i<newPages.length;i++){
+    pageStates[i] = {correct:new Set(), finished:false};
+  }
+  pageIdx = 0;
+  correctCount = 0;
+}
+
+function autoFitTwoLines(){
+  if (!sentenceDiv || !sentenceWrap) return;
+
+  const text = sentenceDiv.textContent.trim();
+  const wordCount = text ? text.split(/\s+/).length : 0;
+
+  // 先揀一個起始字體大小（你可以按喜好再微調）
+  let size;
+  if (wordCount <= 3) {
+    size = 80;
+  } else if (wordCount <= 6) {
+    size = 72;
+  } else if (wordCount <= 10) {
+    size = 64;
+  } else {
+    size = 58;
+  }
+
+  const minSize = 26;
+  sentenceDiv.style.fontSize = size + 'px';
+
+  const maxH = sentenceWrap.clientHeight * 0.95;
+  const maxW = sentenceWrap.clientWidth * 0.98;
+  const isDesktop = window.innerWidth >= 769;
+  const MAX_LINES = 3;      // ✅ 電腦最多 3 行
+
+  function getLineCount() {
+    const style = window.getComputedStyle(sentenceDiv);
+    const fs = parseFloat(style.fontSize) || size;
+    const lh = parseFloat(style.lineHeight) || fs * 1.18;
+    return sentenceDiv.scrollHeight / lh;
+  }
+
+  let lines = getLineCount();
+
+  // 電腦：闊度 / 高度 / 行數 任何一樣超出就縮細
+  // 手機：保持之前邏輯，只睇高闊度（唔動你而家 OK 嘅效果）
+  while (
+    size > minSize &&
+    (
+      sentenceDiv.scrollHeight > maxH ||
+      sentenceDiv.scrollWidth > maxW ||
+      (isDesktop && lines > MAX_LINES)
+    )
+  ){
+    size -= 2;
+    sentenceDiv.style.fontSize = size + 'px';
+    lines = getLineCount();
+  }
+
+  // 中文保持你原本嘅算法（手機而家 OK，唔郁佢）
+  if (translationEl) {
+    const cnSize = Math.max(18, Math.round(size * 0.55));
+    translationEl.style.fontSize = cnSize + 'px';
+  }
+}
+
+function ensureControlsVisible(){
+  // 手機上確保控制區喺畫面內，減少用戶自己捲到上上落落
+  if (window.innerWidth <= 768){
+    const controls = document.querySelector('.controls');
+    if (controls){
+      controls.scrollIntoView({block:'end', behavior:'auto'});
+    }
+  }
+}
+
+window.addEventListener('resize', ()=>{
+  const st=pageStates[pageIdx];
+  const prog=st?.finished?1:((st?.correct?.size||0)/Math.max(1,words.length));
+  drawPixelate(prog);
+  autoFitTwoLines();
+});
+
+/* ========== 頂部 Lesson 下拉選單 ========== */
+function renderLessonSelect(){
+  lessonSelectEl.innerHTML = '';
+  const keys = Object.keys(LESSONS).map(n=>+n).filter(n=>!isNaN(n));
+  const maxIdx = keys.length ? Math.max(...keys) : 1;
+
+  for (let i=1;i<=maxIdx;i++){
+    const has = !!LESSONS[i];
+    if (!has) continue;
+    const opt = document.createElement('option');
+    opt.value = i;
+    const title = !Array.isArray(LESSONS[i]) && LESSONS[i].title ? LESSONS[i].title : ('Lesson ' + i);
+    opt.textContent = title;
+    if (i===currentLesson) opt.selected = true;
+    lessonSelectEl.appendChild(opt);
+  }
+
+  lessonSelectEl.onchange = () => {
+    const val = parseInt(lessonSelectEl.value,10);
+    if (!LESSONS[val]) { alert('Lesson ' + val + ' 未設定內容'); return; }
+
+    const panel = document.getElementById('panel');
+    if (!panel.querySelector('#sentenceWrap')) {
+      panel.innerHTML = `
+        <div class="imgBox">
+          <canvas id="pixCanvas"></canvas>
+          <img id="pageImg" alt="">
+        </div>
+        <div class="textCol">
+          <div id="sentenceWrap"><div id="sentence"></div></div>
+          <div id="translation"></div>
+        </div>
+        <div id="pageCounter" class="page-counter"></div>
+      `;
+      pixCanvas    = document.getElementById('pixCanvas');
+      ctx          = pixCanvas.getContext('2d',{willReadFrequently:true});
+      sentenceDiv  = document.getElementById('sentence');
+      translationEl= document.getElementById('translation');
+      sentenceWrap = document.getElementById('sentenceWrap');
+      pageCounterEl= document.getElementById('pageCounter');
+    }
+
+    const controls = document.querySelector('.controls');
+    if (controls) controls.style.display = 'flex';
+
+    stopWebSpeech();
+    webTranscript = "";
+    stopRecording();
+    audioChunks = [];
+    showRecordingUI('idle');
+
+    currentLesson = val;
+    pages = getPagesFromLessons(val);
+    resetLessonState(pages);
+    renderPageFromState();
+  };
+}
+
+/* ========== Pixelate 圖片 ========== */
+const sourceImg = new Image();
+sourceImg.onload = ()=>drawPixelate(0);
+function drawPixelate(progress){
+  const box = pixCanvas.parentElement.getBoundingClientRect();
+  const w = sourceImg.width, h = sourceImg.height; if(!w) return;
+  const scale = Math.min(box.width/w, box.height/h);
+  const drawW = w*scale, drawH = h*scale;
+  pixCanvas.width = drawW; pixCanvas.height = drawH;
+  const maxCell = 40;
+  const cell = Math.max(1, Math.round(maxCell*(1-progress)));
+  const off = document.createElement('canvas'); off.width = Math.ceil(drawW/cell); off.height = Math.ceil(drawH/cell);
+  const octx = off.getContext('2d',{willReadFrequently:true});
+  octx.imageSmoothingEnabled=false; octx.drawImage(sourceImg,0,0,off.width,off.height);
+  ctx.imageSmoothingEnabled=false; ctx.clearRect(0,0,drawW,drawH);
+  ctx.drawImage(off,0,0,off.width,off.height,0,0,drawW,drawH);
+}
+function setProgress(p){ drawPixelate(Math.max(0,Math.min(1,p))); }
+
+/* ========== 渲染頁面 ========== */
+
+function renderPageFromState(){
+  try{
+    if (!pages || !pages.length){
+      sentenceDiv.textContent = '';
+      translationEl.textContent = '';
+      if (pageCounterEl) pageCounterEl.textContent = '';
+      return;
+    }
+
+    const p = pages[pageIdx] || {};
+    if (p.image) sourceImg.src = p.image;
+
+    sentenceDiv.innerHTML = '';
+    translationEl.textContent = '';
+    spans = [];
+    wordSpanIdx = [];
+
+    const raw = (p.text || '');
+    const tokens = raw.match(/[A-Za-z']+|[\|\*\-]|\s+|[^\w\s]/g) || [];
+
+    const logical = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tk = tokens[i];
+
+      if ((tk === '-' || tk === '*') && /^[A-Za-z']+$/.test(tokens[i+1] || '')) {
+        const mark = tk;
+        const first = tokens[i+1];
+        const parts = [{ text:first, before:(mark === '-' ? 'hyphen' : 'asterisk') }];
+        i += 1;
+        let j = i + 1;
+        while (j < tokens.length) {
+          const sep = tokens[j];
+          const nxt = tokens[j+1];
+          if ((sep === '|' || sep === '-' || sep === '*') && /^[A-Za-z']+$/.test(nxt || '')) {
+            parts.push({ text:nxt, before: (sep==='|'?'split': (sep==='-'?'hyphen':'asterisk')) });
+            j += 2;
+          } else break;
+        }
+        logical.push({ type:'word', parts, text: parts.map(x=>x.text).join('') });
+        i = j - 1;
+        continue;
+      }
+
+      if (/^[A-Za-z']+$/.test(tk)) {
+        const parts = [{ text: tk, before: null }];
+        let j = i + 1;
+        while (j < tokens.length) {
+          const sep = tokens[j];
+          const nxt = tokens[j+1];
+          if ((sep === '|' || sep === '-' || sep === '*') && /^[A-Za-z']+$/.test(nxt || '')) {
+            parts.push({ text: nxt, before: (sep==='|'?'split': (sep==='-'?'hyphen':'asterisk')) });
+            j += 2;
+          } else break;
+        }
+        logical.push({ type:'word', parts, text: parts.map(x=>x.text).join('') });
+        i = j - 1;
+        continue;
+      }
+
+      if (/^\s+$/.test(tk)) {
+        logical.push({ type:'space', text: tk });
+      } else if (tk === '|' || tk === '-' || tk === '*') {
+        continue;
+      } else {
+        logical.push({ type:'punct', text: tk });
+      }
+    }
+
+    words = logical.filter(n => n.type === 'word').map(n => n.text);
+
+    const st = pageStates[pageIdx] || { correct:new Set(), finished:false };
+    let wordCounter = 0;
+
+    logical.forEach(node => {
+      if (node.type === 'space') {
+        sentenceDiv.appendChild(document.createTextNode(node.text));
+        return;
+      }
+
+      if (node.type === 'word') {
+        const w = document.createElement('span');
+        w.className = 'word';
+        const lower = node.text.toLowerCase();
+        if (Array.isArray(SPECIAL_WORDS) && SPECIAL_WORDS.includes(lower)) w.classList.add('special');
+        if (st.correct.has(wordCounter)) w.classList.add('correct');
+
+        node.parts.forEach((part) => {
+          if (part.before === 'split') {
+            const bar = document.createElement('span');
+            bar.className = 'syllable-split';
+            bar.setAttribute('aria-hidden','true');
+            w.appendChild(bar);
+          }
+          if (part.before === 'asterisk') {
+            const ch = part.text.charAt(0);
+            if (/[oO]/.test(ch)) {
+              const oo = document.createElement('span');
+              oo.className = 'o-nest';
+              oo.textContent = ch;
+              w.appendChild(oo);
+              if (part.text.length > 1) w.appendChild(document.createTextNode(part.text.slice(1)));
+              return;
+            }
+          }
+          if (part.before === 'hyphen') {
+            const ch = part.text.charAt(0) || '';
+            if (ch) {
+              const mac = document.createElement('span');
+              mac.className = 'macron';
+              mac.textContent = ch;
+              w.appendChild(mac);
+              if (part.text.length > 1) w.appendChild(document.createTextNode(part.text.slice(1)));
+              return;
+            }
+          }
+          w.appendChild(document.createTextNode(part.text));
+        });
+
+        w.addEventListener('click', ()=>{ if (w.classList.contains('special')) speakWord(node.text); });
+        sentenceDiv.appendChild(w);
+        wordSpanIdx.push(spans.length);
+        spans.push(w);
+        wordCounter++;
+        return;
+      }
+
+      if (node.type === 'punct') {
+        const prev = sentenceDiv.lastChild;
+        const pSpan = document.createElement('span');
+        pSpan.className = 'punct';
+        pSpan.textContent = node.text;
+        pSpan.style.whiteSpace = 'nowrap';
+        if (prev && prev.nodeType === 1) {
+          prev.appendChild(pSpan);
+        } else {
+          sentenceDiv.appendChild(pSpan);
+        }
+        spans.push(pSpan);
+        return;
+      }
+    });
+
+    correctCount = st.correct.size;
+    if (st.finished) {
+      setProgress(1);
+      translationEl.textContent = p.cn || '';
+    } else {
+      setProgress(correctCount / Math.max(1, words.length));
+      translationEl.textContent = '';
+    }
+
+    if (pageCounterEl){
+      if (pages && pages.length){
+        pageCounterEl.textContent = (pageIdx + 1) + '/' + pages.length;
+      }else{
+        pageCounterEl.textContent = '';
+      }
+    }
+
+    autoFitTwoLines();
+    updateButtons();
+    ensureControlsVisible();
+
+  } catch (e) {
+    console.error('[renderPageFromState]', e);
+  }
+}
+
+/* ---------- 狀態保存 ---------- */
+function saveState(finished=false){
+  const correct=new Set();
+  for(let i=0;i<wordSpanIdx.length;i++){
+    const sp=spans[wordSpanIdx[i]];
+    if(sp.classList.contains('correct')) correct.add(i);
+  }
+  pageStates[pageIdx] = {correct, finished};
+}
+
+/* ---------- UI 狀態 (icon + 按鈕) ---------- */
+function showRecordingUI(mode){
+  uiMode = mode;
+  console.log('[UI mode]', mode);   // 方便你開 console 睇下有冇入到 analyzing
+
+  iconRecord.style.display = 'none';
+  iconSpin.style.display   = 'none';
+  iconDone.style.display   = 'none';
+
+  if (mode === 'preparing'){
+    iconSpin.style.display = 'block'; startBtn.textContent = 'WAIT'; startBtn.disabled = true; isRunning = false;
+  } else if (mode === 'recording'){
+    iconRecord.style.display = 'block';
+    startBtn.textContent = 'STOP';
+    startBtn.disabled = false;
+    isRunning = true;
+
+  } else if (mode === 'analyzing'){
+    iconSpin.style.display = 'block';
+    startBtn.textContent = 'STOP';
+    startBtn.disabled = true;
+    isRunning = false;
+    // 🔽 記錄開始時間，用嚟之後計最少顯示時間
+    analyzingStart = performance.now();
+
+  } else if (mode === 'done'){
+    iconDone.style.display = 'block';
+    startBtn.textContent = 'START';
+
+    startBtn.disabled = true;
+    prevBtn.disabled  = true;
+    nextBtn.disabled  = true;
+    isRunning = false;
+
+    setTimeout(() => {
+      uiMode = 'idle';
+      iconRecord.style.display = 'none';
+      iconSpin.style.display   = 'none';
+      iconDone.style.display   = 'none';
+
+      startBtn.textContent = 'START';
+      startBtn.disabled = false;
+      updateButtons();
+    }, 1500);
+
+  } else { // idle
+    startBtn.textContent = 'START';
+    startBtn.disabled = false;
+    isRunning = false;
+  }
+
+  updateButtons();
+}
+
+function showDoneWithMinSpin(){
+  const now  = performance.now();
+  const diff = now - analyzingStart;
+  const wait = Math.max(0, ANALYZING_MIN_MS - diff);
+
+  if (wait <= 0){
+    showRecordingUI('done');
+  } else {
+    setTimeout(() => {
+      showRecordingUI('done');
+    }, wait);
+  }
+}
+
+
+function updateButtons(){
+  const busy = (uiMode === 'preparing' || uiMode === 'recording' || uiMode === 'analyzing' || uiMode === 'done');
+
+  if (pages && pages.length && pageIdx === pages.length - 1){
+    nextBtn.textContent = 'FINISH';
+  } else {
+    nextBtn.textContent = 'NEXT';
+  }
+
+  if (!busy){
+    prevBtn.disabled = (pageIdx === 0);
+    nextBtn.disabled = false;
+  } else {
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
+  }
+}
+
+/* ---------- MediaRecorder / WebSpeech 控制 ---------- */
+function stopRecording(){
+  if (mediaRecorder && mediaRecorder.state === "recording"){
+    mediaRecorder.stop();
+  }
+}
+function stopWebSpeech(){
+  if (webRec){
+    try{ webRec.stop(); }catch(e){}
+  }
+}
+
+startBtn.onclick = async () => {
+  if (startBtn.disabled) return;
+
+  if (!isRunning) {
+    // ======== START 鍵：開始錄音 ========
+    if (useWebSpeech) {
+      // --- 電腦：用 Web Speech ---
+      webTranscript = "";
+      const SR = WebSR;
+      webRec = new SR();
+      webRec.lang = 'en-GB';
+      webRec.continuous = true;
+      webRec.interimResults = true;
+
+      webRec.onresult = (e) => {
+        const res = e.results[e.results.length - 1];
+        if (res.isFinal) {
+          webTranscript += " " + res[0].transcript;
+        }
+      };
+
+webRec.onerror = (err) => {
+
+    console.error(err);
+
+    alert(
+`Speech Recognition Error
+
+${err.error}
+
+Browser:
+${navigator.userAgent}`
+    );
+
+    showRecordingUI('idle');
+};
+      webRec.onend = async () => {
+        console.log('[WebSpeech] onend');
+        // 確保 spinner 至少出現一陣
+        setTimeout(async () => {
+          if (uiMode === 'analyzing') {
+            await applyTranscript(webTranscript || "");
+          }
+        }, 300);
+      };
+
+      try {
+        webRec.start();
+        showRecordingUI('recording');
+      } catch (err) {
+        console.error("WebSpeech start fail, fallback Whisper:", err);
+        await startWhisperRecording();
+      }
+
+    } else {
+      // --- 手機：直接 Whisper ---
+      await startWhisperRecording();
+    }
+
+  } else {
+    // ======== STOP 鍵：一撳先顯示 spinner，再真 stop ========
+    console.log('[STOP clicked]');
+    showRecordingUI('analyzing');   // 立即顯示黃色 loading 圈
+
+    if (useWebSpeech && webRec) {
+      setTimeout(() => {
+        console.log('[STOP] really stop webspeech');
+        stopWebSpeech();
+      }, 150);                      // 延遲少少，保證 spinner 畫到出嚟
+    } else {
+      setTimeout(() => {
+        console.log('[STOP] really stop mediaRecorder');
+        stopRecording();
+      }, 150);
+    }
+  }
+};
+
+async function startWhisperRecording(){
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioChunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+
+    mediaRecorder.ondataavailable = e => {
+      audioChunks.push(e.data);
+    };
+
+mediaRecorder.onstop = async () => {
+  const audioBlob = new Blob(audioChunks, { type: "audio/webm" });
+  stream.getTracks().forEach(t => t.stop());
+  // Stop 個下已經 set 過 analyzing，唔好覆蓋時間
+  await sendToWhisper(audioBlob);
+};
+
+    mediaRecorder.start();
+    showRecordingUI('recording');
+
+  } catch (err) {
+  console.error("Mic error:", err);
+
+  alert(
+`Microphone Error
+
+Name: ${err.name}
+Message: ${err.message}
+
+Browser:
+${navigator.userAgent}`
+  );
+
+  showRecordingUI('idle');
+}
+}
+
+/* ---------- 按鈕換頁 ---------- */
+prevBtn.onclick = () => {
+  if (prevBtn.disabled) return;
+  stopWebSpeech();
+  webTranscript = "";
+  stopRecording();
+  audioChunks = [];
+  showRecordingUI('idle');
+
+  if (pageIdx>0){
+    saveState(pageStates[pageIdx]?.finished || false);
+    pageIdx--;
+    renderPageFromState();
+  }
+};
+nextBtn.onclick = () => {
+  if (nextBtn.disabled) return;
+  stopWebSpeech();
+  webTranscript = "";
+  stopRecording();
+  audioChunks = [];
+  showRecordingUI('idle');
+
+  saveState(pageStates[pageIdx]?.finished || false);
+  if (pageIdx < pages.length-1){
+    pageIdx++;
+    renderPageFromState();
+  } else {
+    showSummary();
+  }
+};
+
+/* ---------- Transcript → 標記字 ---------- */
+async function applyTranscript(spokenRaw){
+  const spoken = (spokenRaw || "").toLowerCase();
+  const tokens = spoken.split(/\W+/).filter(Boolean);
+  const set = new Set(tokens);
+
+  for (let i = 0; i < words.length; i++){
+    const span = spans[wordSpanIdx[i]];
+    if (!span || span.classList.contains('correct')) continue;
+
+    const tgt = words[i].toLowerCase();
+    const variants = [tgt, ...(wordVariants[tgt] || [])];
+    const matched = variants.some(v => set.has(v.toLowerCase()));
+    if (matched) {
+      span.classList.add('correct');
+    }
+  }
+
+  saveState(isPageDone());
+  const st = pageStates[pageIdx];
+  correctCount = st.correct.size;
+  setProgress(correctCount / Math.max(1, words.length));
+
+  if (isPageDone()){
+    finishSentence();
+  }
+
+showDoneWithMinSpin()}
+
+/* ---------- Whisper 分析 ---------- */
+async function sendToWhisper(audioBlob){
+  if (!words.length) { showRecordingUI('done'); return; }
+
+ if (uiMode !== 'analyzing'){
+    showRecordingUI('analyzing');
+  }
+const formData = new FormData();
+formData.append("file", audioBlob, "audio.webm");
+formData.append("model", "gpt-4o-mini-transcribe");
+
+  try {
+    const res = await fetch(WHISPER_API_URL, {
+      method: "POST",
+      body: formData
+    });
+
+if (!res.ok){
+
+    const txt = await res.text();
+
+    alert(
+`Whisper Server Error
+
+HTTP: ${res.status}
+
+${txt}`
+    );
+
+    showRecordingUI('idle');
+    return;
+}
+    const data = await res.json();
+    console.log("Whisper result:", data);
+
+const spoken = data.text || "";
+    await applyTranscript(spoken);
+
+  } catch(err){
+
+    console.error(err);
+
+    alert(
+`Upload Error
+
+${err.name}
+
+${err.message}
+
+Please take a screenshot and send it to the teacher.`
+    );
+
+    showRecordingUI('idle');
+}
+}
+
+function isPageDone(){
+  const st=pageStates[pageIdx];
+  if(st?.finished) return true;
+  return (st?.correct?.size||0) >= words.length && words.length>0;
+}
+function finishSentence(){
+  setProgress(1);
+  translationEl.textContent = pages[pageIdx].cn || '';
+  saveState(true);
+}
+
+/* ---------- Finish Summary ---------- */
+function showSummary(){
+  const controls = document.querySelector('.controls');
+  if (controls) controls.style.display = 'none';
+
+  const panel = document.getElementById('panel');
+  panel.innerHTML = '<div class="summary"><h2>Finish</h2></div>';
+  const wrap = panel.querySelector('.summary');
+
+  pageStates.forEach((st, idx) => {
+    const line = document.createElement('div');
+    line.className = 'line';
+
+    const raw = pages[idx].text || '';
+    const safe = raw
+      .replace(/\|/g, '')
+      .replace(/\*/g, '')
+      .replace(/-(?=[A-Za-z])/g, '');
+
+    const tokens = safe.match(/[A-Za-z']+|\s+|[^\w\s]/g) || [];
+    const wordOnly = safe.match(/[A-Za-z']+/g) || [];
+    const missed = new Set();
+    for (let i=0;i<wordOnly.length;i++){
+      if (!st?.correct?.has(i)) missed.add(i);
+    }
+
+    let wc = 0;
+    tokens.forEach(t => {
+      const sp = document.createElement('span');
+      sp.textContent = t;
+      if (/^[A-Za-z']+$/.test(t)) {
+        if (missed.has(wc)) sp.className = 'skipped';
+        wc++;
+      }
+      line.appendChild(sp);
+    });
+
+    const txt = line.textContent || '';
+    if (!/[.?!]\s*$/.test(txt)) {
+      const dot = document.createElement('span');
+      dot.className = 'punct';
+      dot.textContent = '.';
+      line.appendChild(dot);
+    }
+
+    wrap.appendChild(line);
+  });
+}
+
+/* ---------- Special word 播 mp3 ---------- */
+function speakWord(w){
+  const cleanKey = w.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const src = AUDIO_PATH + cleanKey + '.mp3';
+
+  if (currentAudio){
+    try{
+      currentAudio.pause();
+      currentAudio.currentTime = 0;
+    }catch(e){}
+  }
+
+  const audio = new Audio(src);
+  currentAudio = audio;
+
+  audio.onerror = () => {
+    console.warn('Audio not found for special word:', src, 'fallback to TTS');
+    const u = new SpeechSynthesisUtterance(w);
+    u.lang = 'en-GB';
+    speechSynthesis.speak(u);
+  };
+
+  audio.play().catch(err => {
+    console.error('Audio play error:', err);
+    const u = new SpeechSynthesisUtterance(w);
+    u.lang = 'en-GB';
+    speechSynthesis.speak(u);
+  });
+}
+
+/* ---------- Diagnostics v2 ---------- */
+const diagStyle = document.createElement('style');
+diagStyle.textContent = '#diagToggle{position:fixed;right:8px;top:8px;z-index:30;padding:8px} #diagBox{position:fixed;inset:52px 8px 130px;background:white;border:2px solid #2563eb;border-radius:8px;padding:12px;overflow:auto;z-index:29;font:14px/1.5 system-ui} #diagBox pre{white-space:pre-wrap;overflow-wrap:anywhere} #diagBox button{padding:8px;margin:4px} #recStatus{position:fixed;bottom:8px;left:8px;right:8px;text-align:center;font-size:14px;z-index:20;background:#fafafa} #diagBox audio{max-width:100%}';
+diagStyle.textContent += ' #diagBox{max-width:1000px;margin:0 auto;border-color:#cbd5e1;background:#f8fafc;padding:20px;border-radius:14px;font-size:16px} #diagBox h2{font-size:25px;margin-bottom:8px} #diagBox>p{color:#475569;margin-bottom:12px} #diagBox input{max-width:100%;padding:8px;border:1px solid #94a3b8;border-radius:6px} #diagBox button{border:1px solid #cbd5e1;background:white;border-radius:7px;cursor:pointer} .report-section{background:white;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin:14px 0;overflow-wrap:anywhere} .report-section h3{font-size:18px;margin-bottom:10px;color:#1e3a8a} .report-section p{margin:6px 0;white-space:pre-wrap} .report-section.good{background:#f0fdf4;border-color:#86efac} .report-section.bad{background:#fff1f2;border-color:#fda4af} .report-section.warn{background:#fffbeb;border-color:#fcd34d} .report-section:first-child p:first-of-type{font-size:21px;font-weight:700} .report-table-wrap{overflow-x:auto} #diagBox table{width:100%;border-collapse:collapse;text-align:left} #diagBox th,#diagBox td{padding:10px;border-bottom:1px solid #e2e8f0} #diagBox th{background:#f1f5f9} #diagBox .matched td:last-child{color:#166534} #diagBox .unmatched td:last-child{color:#9a3412} @media(max-width:600px){#diagBox{padding:12px;inset:52px 6px 130px} .report-section{padding:12px} #diagBox th,#diagBox td{padding:7px}}';
+diagStyle.textContent += ' #diagBox .student-summary{font-size:23px;font-weight:700;line-height:1.5;padding:18px;margin:12px 0;background:#eff6ff;border-radius:10px} #diagBox .student-summary.good{background:#dcfce7;color:#166534} #diagBox .student-summary.bad{background:#ffe4e6;color:#9f1239} #diagBox .student-summary.warn{background:#fef3c7;color:#92400e} #diagText{font-size:12px;color:#475569} #diagText .report-section{padding:10px;margin:8px 0} #diagText .report-section h3{font-size:14px;margin-bottom:5px} #diagText .report-section:first-child p:first-of-type{font-size:12px;font-weight:400} #diagBox .technical-data{font:11px/1.5 monospace;white-space:pre-wrap;overflow-wrap:anywhere} #diagBox .teacher-heading{font-size:14px;color:#64748b;border-top:1px solid #cbd5e1;padding-top:12px;margin:12px 0} #diagCopy{background:#2563eb!important;color:white} #diagCopyStatus{font-size:13px}';
+document.head.appendChild(diagStyle);
+const diagToggle = document.createElement('button'); diagToggle.id='diagToggle'; diagToggle.textContent='診斷 / 截圖'; document.body.appendChild(diagToggle);
+const diagBox = document.createElement('section'); diagBox.id='diagBox'; diagBox.hidden=true;
+diagBox.innerHTML='<h2>錄音檢查</h2><div id="studentSummary" role="status" aria-live="polite"></div><label>裝置型號（可自行補充） <input id="manualModel" placeholder="例如 iPhone 13 / Samsung A54"></label><p><button id="diagCopy">複製診斷資料</button><span id="diagCopyStatus" role="status"></span><button id="diagDownload">下載診斷文字</button><button id="diagImage">下載診斷圖片</button></p><div id="diagText"></div><audio id="diagPlayback" aria-label="重播今次錄音" controls hidden></audio>';
+document.body.appendChild(diagBox);
+const recStatus=document.createElement('div'); recStatus.id='recStatus'; recStatus.setAttribute('role','status'); recStatus.setAttribute('aria-live','polite'); document.body.appendChild(recStatus);
+const diag={version:'2026-11-27-v3', session:Math.random().toString(36).slice(2,10), device:{ua:navigator.userAgent,platform:navigator.platform,model:'瀏覽器未提供；請手動補充',secure:window.isSecureContext,embedded:window.self!==window.top,mediaRecorder:typeof MediaRecorder,webSpeech:!!WebSR},events:[],attempt:null};
+let activeEngine='', readyTimer, finishTimer, activeStream=null, meterContext=null, meterFrame=0, playbackURL=null;
+
+
+function studentDiagnosis(){
+ const a=diag.attempt,d=diag.device,error=a?.error,code=error?.code||'',message=error?.message||'';
+ if(error){
+  if(['invalid_api_key','insufficient_quota','rate_limit_exceeded','transcription-service-error'].includes(code)||a?.serverResponse?.error)return {text:'辨識服務有問題，請老師檢查；唔係今次讀音判錯。',tone:'bad'};
+  if(['NotAllowedError','not-allowed','service-not-allowed','SecurityError'].includes(code))return {text:'錄音授權有問題，請允許使用咪高峰。',tone:'bad'};
+  if(['NotFoundError','NotReadableError','audio-capture','mic-ended','recorder-error'].includes(code))return {text:'咪高峰或裝置有問題，請老師幫忙檢查。',tone:'bad'};
+  if(['no-speech','no-transcript','empty-audio'].includes(code))return {text:'未收到清楚嘅說話，請等「可以開始讀」再讀一次。',tone:'warn'};
+  if(['network','AbortError','recognition-timeout'].includes(code)||/HTTP|連線|上傳|網絡|伺服器/.test(message))return {text:'網絡或辨識服務有問題，請稍後再試。',tone:'bad'};
+  if(code==='ready-timeout')return {text:'錄音未準備好，請檢查咪高峰授權後再試。',tone:'warn'};
+  if(/不支援|HTTPS|localhost/.test(message))return {text:'瀏覽器或開啟方式有問題，請老師幫忙檢查。',tone:'bad'};
+  return {text:'今次錄音未成功，請複製下方資料交俾老師。',tone:'bad'};
+ }
+ if(!d.secure||d.mediaRecorder!=='function'&&!d.webSpeech)return {text:'瀏覽器或開啟方式有問題，請老師幫忙檢查。',tone:'bad'};
+ if(d.micPermission==='denied')return {text:'錄音授權有問題，請允許使用咪高峰。',tone:'bad'};
+ if(!navigator.onLine)return {text:'網絡未連線，請先連接網絡。',tone:'bad'};
+ if(uiMode==='preparing')return {text:'錄音準備中，請等「可以開始讀」先讀。',tone:'neutral'};
+ if(uiMode==='recording')return {text:'可以開始讀，讀完請按 STOP。',tone:'good'};
+ if(uiMode==='analyzing')return {text:'正在檢查錄音，請稍等。',tone:'neutral'};
+ if(a?.transcript)return {text:'今次辨識成功，暫時未發現裝置有問題。',tone:'good'};
+ return {text:'暫時未發現問題，請按 START 測試錄音。',tone:'neutral'};
+}
+function technicalReport(){return JSON.stringify({
+ version:diag.version,session:diag.session,reportTime:new Date().toISOString(),
+ studentSummary:studentDiagnosis().text,device:diag.device,
+ manualModel:document.getElementById('manualModel').value,
+ online:navigator.onLine,visibility:document.visibilityState,
+ page:location.origin+location.pathname,language:navigator.language,
+ screen:screen.width+'×'+screen.height,viewport:innerWidth+'×'+innerHeight,
+ uiMode,activeEngine,recorderState:mediaRecorder?.state||'未建立',
+ attempt:diag.attempt,events:diag.events
+},null,2);}
+
+function reportSections(){
+ const a=diag.attempt,d=diag.device,h=d.hints||{},ua=d.ua||'';
+ const browserRules=[['Edge',/Edg(?:A|iOS)?\/([\d.]+)/],['Opera',/OPR\/([\d.]+)/],['Chrome',/(?:Chrome|CriOS)\/([\d.]+)/],['Firefox',/(?:Firefox|FxiOS)\/([\d.]+)/],['Safari',/Version\/([\d.]+).*Safari/]];
+ let browser='未能識別';for(const [name,re] of browserRules){const m=ua.match(re);if(m){browser=name+' '+m[1];break;}}
+ const os=/iPad|iPhone|iPod/.test(ua)?'iPhone / iPad（iOS）':/Macintosh/.test(ua)&&navigator.maxTouchPoints>1?'iPad（以電腦模式瀏覽）':h.platform||(/Windows/.test(ua)?'Windows':/Android/.test(ua)?'Android':/Macintosh/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':d.platform||'未能識別');
+ const model=document.getElementById('manualModel').value.trim()||h.model||'瀏覽器未提供確實型號，可在上方自行填寫';
+ const mode=typeof uiMode==='string'?uiMode:'idle';
+ let headline='尚未進行錄音測試',advice='按 START，等畫面顯示「可以開始讀」先讀，讀完按 STOP。',tone='neutral';
+ if(a){
+  if(a.error){headline='今次錄音／辨識未成功';advice=a.error.message;tone='bad';}
+  else if(mode==='preparing'){headline='正在準備咪高峰';advice='請先允許使用咪高峰，等「可以開始讀」先讀。';}
+  else if(mode==='recording'){headline='已開始收音，可以讀';advice='讀完請按 STOP，先等辨識完成。';tone='good';}
+  else if(mode==='analyzing'){headline='正在上傳／辨識';advice='請稍等，暫時未有判讀結果。';}
+  else if(a.transcript){const misses=(a.wordComparison||[]).filter(r=>r.結果!=='配對').length;headline=misses?'辨識完成，有 '+misses+' 項需要核對':'辨識完成，今次文字全部配對';advice=misses?'請對照下方文字；未配對可能係漏讀、發音或系統聽錯，唔代表學生一定讀錯。':'系統已收到辨識文字。文字配對成功唔等於已驗證每個發音。';tone=misses?'warn':'good';}
+ }
+ const permission={granted:'已允許',denied:'已拒絕',prompt:'需要學生按允許'};
+ const sections=[{title:'學生錄音檢查',tone:studentDiagnosis().tone,lines:[studentDiagnosis().text]},
+ {title:'裝置與使用環境',lines:['裝置／系統：'+os,'裝置型號：'+model,'瀏覽器：'+browser,'咪高峰權限：'+(permission[d.micPermission]||'瀏覽器未提供；開始錄音後可再檢查'),'網絡：'+(navigator.onLine?'裝置顯示已連線（不保證辨識服務可連線）':'目前離線'),'安全連線：'+(d.secure?'符合收音安全要求':'不符合，請用 HTTPS 或 localhost 開啟'),'開啟方式：'+(d.embedded?'嵌入其他頁面，可能受咪高峰權限限制':'獨立網頁'),'錄音功能：'+(d.mediaRecorder==='function'?'支援':'不支援'),'瀏覽器語音辨識：'+(d.webSpeech?'支援':'不支援，會使用錄音上傳辨識'),'畫面尺寸：'+innerWidth+' × '+innerHeight]},
+ {title:'今次練習',lines:a?['課堂：Lesson '+a.lesson+' ／ 第 '+a.page+' 頁','目標句子：'+a.target,'辨識方式：'+a.engine,'按下開始：'+new Date(a.clickedAt).toLocaleString('zh-HK')]:['未開始練習']},
+ {title:'收音與連線檢查',lines:a?[
+ '咪高峰準備：'+(a.readyAt?'已確認開始收音'+(a.readyDelayMs!=null?'（等候 '+(a.readyDelayMs/1000).toFixed(1)+' 秒）':''):'尚未確認開始收音'),
+ '錄音長度：'+(a.durationMs!=null?(a.durationMs/1000).toFixed(1)+' 秒':'此辨識方式未提供，或仍未完成'),
+ '收音大小：'+(a.peakRMS!=null?(a.meterState==='suspended'?'音量偵測未啟動，無法判斷':a.peakRMS<0.01?'曾量到嘅音量偏低，請重播檢查；可能聲太細或未收到聲':'曾偵測到聲音（未能單靠音量確認係說話）'):'此辨識方式未提供音量數據'),
+ '錄音檔：'+(a.bytes!=null?Math.round(a.bytes/1024)+' KB ／ '+a.mime:'此辨識方式不儲存可重播錄音，或仍未完成'),
+ '咪高峰裝置：'+(a.mic?.label||'瀏覽器未提供'),
+ '辨識伺服器：'+(a.http!=null?'HTTP '+a.http+' ／ 等候 '+(a.serverMs/1000).toFixed(1)+' 秒':a.engine.startsWith('Web Speech')?'由瀏覽器處理，未提供伺服器資料':'尚未收到回覆'),
+ ...(a.error?['問題：'+a.error.message,'問題代號（供老師查詢）：'+a.error.code]:[])
+ ]:['未有測試資料']},
+ {title:'系統聽到嘅文字',lines:[a?.transcript||'暫時未有完整辨識結果',...(a?.interim&&!a?.transcript?['辨識中嘅暫時文字（未作判分）：'+a.interim]:[])]},
+ {title:'逐字對照',lines:[],rows:a?.wordComparison||[]},
+ {title:'判讀說明',lines:['逐字對照係按辨識文字估計位置，唔係發音評核。','原有遊戲判分會累積已配對字，亦會接受設定好嘅替代字；逐字對照只反映今次錄音，所以兩者可能不同。','冇文字、錄音失敗或連線失敗時，今次不作判分。']},
+ {title:'操作紀錄（方便老師查問題）',lines:diag.events.slice(-18).map(e=>new Date(e.time).toLocaleTimeString('zh-HK')+'　'+eventLabel(e))},
+ {title:'報告資料',lines:['報告編號：'+diag.session,'程式版本：'+diag.version,'報告產生時間：'+new Date().toLocaleString('zh-HK'),'資料只留在此頁，下載後可自行傳俾老師。錄音辨識仍使用原有服務。']}];
+ return sections;
+}
+function eventLabel(e){const labels={'page-loaded':'已開啟網頁','start-click':'按下 START，開始準備','audio-ready':'已開始收音','sound-detected':'偵測到聲音','speech-detected':'偵測到說話','recognition-ended':'瀏覽器辨識已停止','recording-stopped':'錄音已停止','transcript':'已收到辨識文字','permission':'咪高峰權限有變更','offline':'裝置離線','visibility':'頁面顯示狀態改變','mic-muted':'咪高峰暫時未能提供聲音','mic-unmuted':'咪高峰恢復提供聲音','web-start-fallback':'瀏覽器辨識未能啟動，改用錄音上傳','meter-unavailable':'未能啟動音量偵測','page-error':'網頁程式出錯','promise-error':'背景操作出錯'};return labels[e.event]||'錄音／辨識問題：'+(typeof e.detail==='string'?e.detail:e.event);}
+function readableReportText(){return 'Phonics 錄音診斷報告\n\n'+reportSections().map(s=>'【'+s.title+'】\n'+(s.rows?(s.rows.length?s.rows.map(r=>'目標：'+r.目標+'　｜　系統聽到：'+r.辨識+'　｜　'+r.結果).join('\n'):'未有逐字對照結果'):s.lines.join('\n'))).join('\n\n');}
+function reportText(){return readableReportText()+'\n\n【完整技術資料（供老師分析）】\n'+technicalReport();}
+function refreshDiag(){
+ const root=document.getElementById('diagText');root.replaceChildren();
+ const summary=studentDiagnosis(),student=document.getElementById('studentSummary');student.textContent=summary.text;student.className='student-summary '+summary.tone;
+ for(const s of reportSections().slice(1)){
+  const box=document.createElement('section');box.className='report-section '+(s.tone||'');const heading=document.createElement('h3');heading.textContent=s.title;box.appendChild(heading);
+  if(s.rows&&s.rows.length){const wrap=document.createElement('div');wrap.className='report-table-wrap';const table=document.createElement('table');const head=document.createElement('thead'),tr=document.createElement('tr');for(const label of ['目標字','系統聽到','對照結果']){const th=document.createElement('th');th.textContent=label;tr.appendChild(th);}head.appendChild(tr);table.appendChild(head);const body=document.createElement('tbody');for(const r of s.rows){const row=document.createElement('tr');row.className=r.結果==='配對'?'matched':'unmatched';for(const value of [r.目標,r.辨識,r.結果]){const td=document.createElement('td');td.textContent=value;row.appendChild(td);}body.appendChild(row);}table.appendChild(body);wrap.appendChild(table);box.appendChild(wrap);}
+  else for(const line of s.rows?['未有逐字對照結果']:s.lines){const p=document.createElement('p');p.textContent=line;box.appendChild(p);}
+  root.appendChild(box);
+ }
+ const technical=document.createElement('section');technical.className='report-section';const title=document.createElement('h3');title.textContent='完整技術資料（供老師分析）';const pre=document.createElement('pre');pre.className='technical-data';pre.textContent=technicalReport();technical.append(title,pre);root.appendChild(technical);
+}
+function logDiag(event,detail=''){diag.events.push({time:new Date().toISOString(),event,detail}); if(diag.events.length>70)diag.events.shift();refreshDiag();}
+function status(text){recStatus.textContent=text;refreshDiag();}
+function failure(code,message){clearTimeout(readyTimer);clearTimeout(finishTimer); if(diag.attempt)diag.attempt.error={code,message};logDiag(code,message);showRecordingUI('idle');status(message+'（打開「診斷 / 截圖」傳俾老師）');diagBox.hidden=false;}
+document.getElementById('manualModel').addEventListener('input',refreshDiag);
+diagToggle.onclick=()=>{diagBox.hidden=!diagBox.hidden;refreshDiag();};
+function downloadDiag(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);}
+document.getElementById('diagCopy').onclick=async()=>{
+ const notice=document.getElementById('diagCopyStatus'),text=reportText();
+ try{if(!navigator.clipboard?.writeText)throw new Error('clipboard unavailable');await navigator.clipboard.writeText(text);notice.textContent='已複製，可以貼上傳俾老師。';}
+ catch(e){const area=document.createElement('textarea');area.value=text;area.setAttribute('aria-label','診斷資料，可全選複製');area.style.cssText='width:100%;height:180px;font-size:12px';diagBox.appendChild(area);area.focus();area.select();let copied=false;try{copied=document.execCommand('copy');}catch(ignore){}if(copied){area.remove();notice.textContent='已複製，可以貼上傳俾老師。';}else notice.textContent='請長按下面文字框全選複製，或下載診斷文字。';}
+};
+document.getElementById('diagDownload').onclick=()=>downloadDiag(new Blob([reportText()],{type:'text/plain;charset=utf-8'}),'phonics-'+diag.session+'.txt');
+document.getElementById('diagImage').onclick=()=>{
+ const c=document.createElement('canvas');c.width=1100;const x=c.getContext('2d');x.font='22px system-ui, sans-serif';const lines=[];
+ for(const raw of reportText().split('\n')){let line='';for(const char of raw){if(x.measureText(line+char).width>1010){lines.push(line);line='';}line+=char;}lines.push(line);}
+ const pageSize=140;for(let page=0;page<Math.ceil(lines.length/pageSize);page++){
+  const chunk=lines.slice(page*pageSize,(page+1)*pageSize);const canvas=document.createElement('canvas');canvas.width=1100;canvas.height=100+chunk.length*34;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#172554';ctx.font='22px system-ui, sans-serif';ctx.fillText('錄音診斷報告 ／ '+diag.session+' ／ 第 '+(page+1)+' 頁',40,38);chunk.forEach((line,i)=>ctx.fillText(line,40,85+i*34));canvas.toBlob(blob=>{if(blob)downloadDiag(blob,'phonics-'+diag.session+'-'+(page+1)+'.png');});
+ }
+};
+if(navigator.userAgentData?.getHighEntropyValues)navigator.userAgentData.getHighEntropyValues(['model','platform','platformVersion','fullVersionList']).then(v=>{diag.device.hints=v;if(v.model)diag.device.model=v.model;refreshDiag();}).catch(()=>{});
+if(navigator.permissions?.query)navigator.permissions.query({name:'microphone'}).then(p=>{diag.device.micPermission=p.state;p.onchange=()=>{diag.device.micPermission=p.state;logDiag('permission',p.state);};refreshDiag();}).catch(()=>{});
+window.addEventListener('offline',()=>logDiag('offline'));
+document.addEventListener('visibilitychange',()=>logDiag('visibility',document.visibilityState));
+window.addEventListener('error',e=>logDiag('page-error',e.message));
+window.addEventListener('unhandledrejection',e=>logDiag('promise-error',String(e.reason)));
+function releaseMic(){cancelAnimationFrame(meterFrame);if(meterContext){meterContext.close().catch(()=>{});meterContext=null;}if(activeStream){activeStream.getTracks().forEach(t=>t.stop());activeStream=null;}}
+function monitorMic(stream){
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+  try{meterContext=new AC();const source=meterContext.createMediaStreamSource(stream),analyser=meterContext.createAnalyser();analyser.fftSize=1024;source.connect(analyser);const values=new Uint8Array(analyser.fftSize);meterContext.resume().catch(()=>{});
+  const tick=()=>{if(!meterContext)return;analyser.getByteTimeDomainData(values);let sum=0;for(const v of values)sum+=((v-128)/128)**2;const rms=Math.sqrt(sum/values.length);if(diag.attempt){diag.attempt.peakRMS=Math.max(diag.attempt.peakRMS||0,rms);diag.attempt.meterState=meterContext.state;}if(uiMode==='recording')recStatus.textContent='● 可以開始讀 / Recording — 收音 '+Math.round(rms*100)+'%（讀完按 STOP）';meterFrame=requestAnimationFrame(tick);};tick();}catch(e){logDiag('meter-unavailable',e.message);}
+}
+function markReady(){if(uiMode!=='preparing'||diag.attempt.error)return;clearTimeout(readyTimer);diag.attempt.readyAt=new Date().toISOString();diag.attempt.readyDelayMs=Math.round(performance.now()-diag.attempt.started);showRecordingUI('recording');status('● 可以開始讀 / Recording（讀完按 STOP）');logDiag('audio-ready');}
+function newAttempt(){diag.attempt={lesson:currentLesson,page:pageIdx+1,target:words.join(' '),started:performance.now(),clickedAt:new Date().toISOString(),engine:useWebSpeech?'Web Speech en-GB':'Whisper',transcript:null};activeEngine='';showRecordingUI('preparing');lessonSelectEl.disabled=true;status('準備收音中，請等「可以開始讀」先讀');logDiag('start-click');readyTimer=setTimeout(()=>{if(uiMode==='preparing'){if(webRec)try{webRec.abort();}catch(e){}failure('ready-timeout','等候咪高峰超過 20 秒；請檢查權限提示，再重試');}},20000);}
+const originalButtons=updateButtons; updateButtons=function(){originalButtons();lessonSelectEl.disabled=uiMode!=='idle';};
+const originalUI=showRecordingUI;
+showRecordingUI=function(mode){originalUI(mode);lessonSelectEl.disabled=mode!=='idle';};
+const micErrors={NotAllowedError:'咪高峰權限被拒絕，或網頁／系統限制；請檢查網站及系統咪高峰權限',NotFoundError:'搵唔到咪高峰，請接駁咪高峰',NotReadableError:'無法開啟咪高峰；可能被其他程式佔用或系統裝置有問題',SecurityError:'瀏覽器安全設定禁止收音'};
+startWhisperRecording=async function(){
+ let stream;
+ try{
+  activeEngine='whisper';diag.attempt.engine='Whisper';
+  if(!window.isSecureContext)throw new Error('需要 HTTPS 或 localhost 先可以錄音');
+  if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')throw new Error('瀏覽器不支援此錄音功能；請用新版 Safari / Chrome 開啟');
+  stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  if(uiMode!=='preparing'){stream.getTracks().forEach(t=>t.stop());return;}
+  activeStream=stream;const track=stream.getAudioTracks()[0];diag.attempt.mic={label:track.label,state:track.readyState,muted:track.muted,settings:track.getSettings?Object.fromEntries(Object.entries(track.getSettings()).filter(([k])=>!['deviceId','groupId'].includes(k))):{}};
+  track.onmute=()=>logDiag('mic-muted');track.onunmute=()=>logDiag('mic-unmuted');track.onended=()=>{if(uiMode==='recording'){stopRecording();failure('mic-ended','咪高峰連線中斷，請重新錄音');}};
+  const mime=['audio/webm;codecs=opus','audio/mp4','audio/webm','audio/ogg;codecs=opus'].find(t=>MediaRecorder.isTypeSupported(t));
+  const recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);mediaRecorder=recorder;const chunks=[];diag.attempt.mime=recorder.mimeType;
+  recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+  recorder.onstart=()=>{monitorMic(stream);markReady();};
+  recorder.onerror=e=>{failure('recorder-error',e.error?.message||'錄音器錯誤');releaseMic();};
+  recorder.onstop=async()=>{releaseMic();if(diag.attempt.error)return;const blob=new Blob(chunks,{type:recorder.mimeType||chunks[0]?.type||''});diag.attempt.bytes=blob.size;diag.attempt.durationMs=Date.now()-Date.parse(diag.attempt.readyAt);if(playbackURL)URL.revokeObjectURL(playbackURL);playbackURL=URL.createObjectURL(blob);const player=document.getElementById('diagPlayback');player.src=playbackURL;player.hidden=false;logDiag('recording-stopped',{bytes:blob.size,mime:blob.type});if(!blob.size){failure('empty-audio','錄音檔係空白，未作判分，請重試');return;}await sendToWhisper(blob);};
+  recorder.start();
+ }catch(e){if(stream)stream.getTracks().forEach(t=>t.stop());releaseMic();failure(e.name,micErrors[e.name]||e.message);}
+};
+startBtn.onclick=async()=>{
+ if(startBtn.disabled)return;
+ if(isRunning){diag.attempt.stopAt=new Date().toISOString();showRecordingUI('analyzing');status('分析中，請稍等');if(activeEngine==='web'){finishTimer=setTimeout(()=>{try{webRec.abort();}catch(e){}failure('recognition-timeout','辨識服務未回應，未作判分，請重試');},15000);stopWebSpeech();}else stopRecording();return;}
+ if(currentAudio)currentAudio.pause();if(window.speechSynthesis)speechSynthesis.cancel();document.getElementById('diagPlayback').pause();
+ newAttempt();
+ if(!useWebSpeech){await startWhisperRecording();return;}
+ activeEngine='web';webTranscript='';const rec=new WebSR();webRec=rec;rec.lang='en-GB';rec.continuous=true;rec.interimResults=true;let finalText='',failed=false;
+ rec.onaudiostart=()=>{if(!failed&&uiMode==='preparing')markReady();};
+ rec.onsoundstart=()=>logDiag('sound-detected');rec.onspeechstart=()=>logDiag('speech-detected');
+ rec.onresult=e=>{finalText='';let interim='';for(let i=0;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)finalText+=' '+r[0].transcript;else interim+=' '+r[0].transcript;}webTranscript=finalText;diag.attempt.interim=interim;diag.attempt.final=finalText;refreshDiag();};
+ rec.onerror=e=>{failed=true;failure(e.error,({'not-allowed':'咪高峰／辨識權限被拒絕','audio-capture':'瀏覽器無法收音，請檢查咪高峰','network':'語音辨識服務連線失敗','no-speech':'未辨識到說話；可能未收到聲或聲音太細，未作判分'})[e.error]||('辨識錯誤：'+e.error));};
+ rec.onend=async()=>{clearTimeout(readyTimer);clearTimeout(finishTimer);if(failed||diag.attempt.error)return;logDiag('recognition-ended');showRecordingUI('analyzing');await applyTranscript(finalText.trim());};
+ try{rec.start();}catch(e){logDiag('web-start-fallback',e.message);activeEngine='whisper';await startWhisperRecording();}
+};
+
+function redactDiagnostic(value){return String(value).replace(/sk-[A-Za-z0-9_-]+/g,'[金鑰已隱藏]').replace(/Bearer\s+\S+/gi,'Bearer [已隱藏]').slice(0,1200);}
+function summarizeServerResponse(data,headers){
+ const error=data&&typeof data==='object'?data.error:null;
+ return {contentType:headers?.get('content-type')||null,requestId:headers?.get('x-request-id')||null,
+ fields:data&&typeof data==='object'?Object.keys(data).slice(0,30):[],
+ error:error?{message:redactDiagnostic(typeof error==='string'?error:error.message||'未提供'),code:typeof error==='object'?redactDiagnostic(error.code||''):null,type:typeof error==='object'?redactDiagnostic(error.type||''):null,param:typeof error==='object'?redactDiagnostic(error.param||''):null}:null};
+}
+
+sendToWhisper=async function(blob){
+ showRecordingUI('analyzing');status('正在上傳及辨識錄音');const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000),start=performance.now();
+ try{const form=new FormData(),ext=blob.type.includes('mp4')?'m4a':blob.type.includes('ogg')?'ogg':'webm';form.append('file',blob,'audio.'+ext);form.append('model','gpt-4o-mini-transcribe');const res=await fetch(WHISPER_API_URL,{method:'POST',body:form,signal:controller.signal});diag.attempt.http=res.status;diag.attempt.serverMs=Math.round(performance.now()-start);const responseText=await res.text();let data;
+try{data=JSON.parse(responseText);}catch(e){diag.attempt.serverResponse={contentType:res.headers.get('content-type'),format:'非 JSON 回覆'};throw new Error('辨識服務回覆格式錯誤（HTTP '+res.status+'）');}
+diag.attempt.serverResponse=summarizeServerResponse(data,res.headers);
+if(data&&typeof data==='object'&&data.error){const error=data.error;const message=typeof error==='string'?error:error.message||'辨識服務未能處理錄音';const code=typeof error==='object'&&error.code?error.code:'transcription-service-error';const err=new Error('辨識服務錯誤：'+redactDiagnostic(message));err.name=String(code);throw err;}
+if(!res.ok)throw new Error('辨識服務 HTTP '+res.status+'，請查看下方技術資料');
+if(!data||typeof data.text!=='string')throw new Error('伺服器回傳缺少辨識文字，已記錄回覆欄位供老師檢查');await applyTranscript(data.text);}catch(e){failure(e.name,e.name==='AbortError'?'上傳／辨識超過 45 秒，未作判分；請檢查網絡再重試':e.message);}finally{clearTimeout(timer);}
+};
+const originalApply=applyTranscript;
+applyTranscript=async function(raw){
+ diag.attempt.transcript=raw;diag.attempt.note='辨識文字不等於真實發音；未配對可能係漏讀、讀音或辨識問題。原有判分按出現過嘅字配對，未檢查次序及重複次數。';
+ if(!raw.trim()){failure('no-transcript','冇辨識到文字，未作判分；請檢查收音／重試');return;}
+ const heard=raw.toLowerCase().match(/[a-z]+(?:'[a-z]+)*/g)||[];
+ const target=words.map(w=>w.toLowerCase());const match=(a,b)=>[a,...(wordVariants[a]||[])].some(v=>v.toLowerCase()===b);
+ const dp=Array.from({length:target.length+1},()=>Array(heard.length+1).fill(0));for(let i=0;i<=target.length;i++)dp[i][0]=i;for(let j=0;j<=heard.length;j++)dp[0][j]=j;
+ for(let i=1;i<=target.length;i++)for(let j=1;j<=heard.length;j++)dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(match(target[i-1],heard[j-1])?0:1));
+ const rows=[];let i=target.length,j=heard.length;while(i||j){if(i&&j&&dp[i][j]===dp[i-1][j-1]+(match(target[i-1],heard[j-1])?0:1)){rows.unshift({目標:words[i-1],辨識:heard[j-1],結果:match(target[i-1],heard[j-1])?'配對':'未配對（估計對位）'});i--;j--;}else if(i&&dp[i][j]===dp[i-1][j]+1){rows.unshift({目標:words[i-1],辨識:'未辨識到',結果:'缺少'});i--;}else{rows.unshift({目標:'—',辨識:heard[j-1],結果:'額外辨識'});j--;}}
+ diag.attempt.wordComparison=rows;await originalApply(raw);status('辨識完成；打開診斷可睇原文及逐字對照');logDiag('transcript',raw);
+};
+status('按 START，等「可以開始讀」先讀');logDiag('page-loaded');
+
+/* ---------- 初始化 ---------- */
+resetLessonState(pages);
+renderLessonSelect();
+renderPageFromState();
+showRecordingUI('idle');
+</script>
+</body>
+</html>
