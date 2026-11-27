@@ -1354,13 +1354,14 @@ const diagBox = document.createElement('section'); diagBox.id='diagBox'; diagBox
 diagBox.innerHTML='<h2>錄音檢查</h2><div id="studentSummary" role="status" aria-live="polite"></div><label>裝置型號（可自行補充） <input id="manualModel" placeholder="例如 iPhone 13 / Samsung A54"></label><p><button id="diagCopy">複製診斷資料</button><span id="diagCopyStatus" role="status"></span><button id="diagDownload">下載診斷文字</button><button id="diagImage">下載診斷圖片</button></p><div id="diagText"></div><audio id="diagPlayback" aria-label="重播今次錄音" controls hidden></audio>';
 document.body.appendChild(diagBox);
 const recStatus=document.createElement('div'); recStatus.id='recStatus'; recStatus.setAttribute('role','status'); recStatus.setAttribute('aria-live','polite'); document.body.appendChild(recStatus);
-const diag={version:'2026-11-11-v2', session:Math.random().toString(36).slice(2,10), device:{ua:navigator.userAgent,platform:navigator.platform,model:'瀏覽器未提供；請手動補充',secure:window.isSecureContext,embedded:window.self!==window.top,mediaRecorder:typeof MediaRecorder,webSpeech:!!WebSR},events:[],attempt:null};
+const diag={version:'2026-11-27-v3', session:Math.random().toString(36).slice(2,10), device:{ua:navigator.userAgent,platform:navigator.platform,model:'瀏覽器未提供；請手動補充',secure:window.isSecureContext,embedded:window.self!==window.top,mediaRecorder:typeof MediaRecorder,webSpeech:!!WebSR},events:[],attempt:null};
 let activeEngine='', readyTimer, finishTimer, activeStream=null, meterContext=null, meterFrame=0, playbackURL=null;
 
 
 function studentDiagnosis(){
  const a=diag.attempt,d=diag.device,error=a?.error,code=error?.code||'',message=error?.message||'';
  if(error){
+  if(['invalid_api_key','insufficient_quota','rate_limit_exceeded','transcription-service-error'].includes(code)||a?.serverResponse?.error)return {text:'辨識服務有問題，請老師檢查；唔係今次讀音判錯。',tone:'bad'};
   if(['NotAllowedError','not-allowed','service-not-allowed','SecurityError'].includes(code))return {text:'錄音授權有問題，請允許使用咪高峰。',tone:'bad'};
   if(['NotFoundError','NotReadableError','audio-capture','mic-ended','recorder-error'].includes(code))return {text:'咪高峰或裝置有問題，請老師幫忙檢查。',tone:'bad'};
   if(['no-speech','no-transcript','empty-audio'].includes(code))return {text:'未收到清楚嘅說話，請等「可以開始讀」再讀一次。',tone:'warn'};
@@ -1508,9 +1509,23 @@ startBtn.onclick=async()=>{
  rec.onend=async()=>{clearTimeout(readyTimer);clearTimeout(finishTimer);if(failed||diag.attempt.error)return;logDiag('recognition-ended');showRecordingUI('analyzing');await applyTranscript(finalText.trim());};
  try{rec.start();}catch(e){logDiag('web-start-fallback',e.message);activeEngine='whisper';await startWhisperRecording();}
 };
+
+function redactDiagnostic(value){return String(value).replace(/sk-[A-Za-z0-9_-]+/g,'[金鑰已隱藏]').replace(/Bearer\s+\S+/gi,'Bearer [已隱藏]').slice(0,1200);}
+function summarizeServerResponse(data,headers){
+ const error=data&&typeof data==='object'?data.error:null;
+ return {contentType:headers?.get('content-type')||null,requestId:headers?.get('x-request-id')||null,
+ fields:data&&typeof data==='object'?Object.keys(data).slice(0,30):[],
+ error:error?{message:redactDiagnostic(typeof error==='string'?error:error.message||'未提供'),code:typeof error==='object'?redactDiagnostic(error.code||''):null,type:typeof error==='object'?redactDiagnostic(error.type||''):null,param:typeof error==='object'?redactDiagnostic(error.param||''):null}:null};
+}
+
 sendToWhisper=async function(blob){
  showRecordingUI('analyzing');status('正在上傳及辨識錄音');const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000),start=performance.now();
- try{const form=new FormData(),ext=blob.type.includes('mp4')?'m4a':blob.type.includes('ogg')?'ogg':'webm';form.append('file',blob,'audio.'+ext);form.append('model','gpt-4o-mini-transcribe');const res=await fetch(WHISPER_API_URL,{method:'POST',body:form,signal:controller.signal});diag.attempt.http=res.status;diag.attempt.serverMs=Math.round(performance.now()-start);if(!res.ok)throw new Error('伺服器 HTTP '+res.status+'：'+(await res.text()).slice(0,400));const data=await res.json();if(typeof data.text!=='string')throw new Error('伺服器回傳缺少辨識文字');await applyTranscript(data.text);}catch(e){failure(e.name,e.name==='AbortError'?'上傳／辨識超過 45 秒，未作判分；請檢查網絡再重試':e.message);}finally{clearTimeout(timer);}
+ try{const form=new FormData(),ext=blob.type.includes('mp4')?'m4a':blob.type.includes('ogg')?'ogg':'webm';form.append('file',blob,'audio.'+ext);form.append('model','gpt-4o-mini-transcribe');const res=await fetch(WHISPER_API_URL,{method:'POST',body:form,signal:controller.signal});diag.attempt.http=res.status;diag.attempt.serverMs=Math.round(performance.now()-start);const responseText=await res.text();let data;
+try{data=JSON.parse(responseText);}catch(e){diag.attempt.serverResponse={contentType:res.headers.get('content-type'),format:'非 JSON 回覆'};throw new Error('辨識服務回覆格式錯誤（HTTP '+res.status+'）');}
+diag.attempt.serverResponse=summarizeServerResponse(data,res.headers);
+if(data&&typeof data==='object'&&data.error){const error=data.error;const message=typeof error==='string'?error:error.message||'辨識服務未能處理錄音';const code=typeof error==='object'&&error.code?error.code:'transcription-service-error';const err=new Error('辨識服務錯誤：'+redactDiagnostic(message));err.name=String(code);throw err;}
+if(!res.ok)throw new Error('辨識服務 HTTP '+res.status+'，請查看下方技術資料');
+if(!data||typeof data.text!=='string')throw new Error('伺服器回傳缺少辨識文字，已記錄回覆欄位供老師檢查');await applyTranscript(data.text);}catch(e){failure(e.name,e.name==='AbortError'?'上傳／辨識超過 45 秒，未作判分；請檢查網絡再重試':e.message);}finally{clearTimeout(timer);}
 };
 const originalApply=applyTranscript;
 applyTranscript=async function(raw){
